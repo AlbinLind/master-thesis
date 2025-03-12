@@ -41,5 +41,11 @@ This way we can create a robust job shop scheduling algorithm that benefits
 from bothe the efficiency of surrogate measures (and other derived features)
 and the accuracy of simulation.
 
+---
+### Alternative method of above
+Furthermore, this can likely be done online, meaning that while training the
+reinforcement algorithm, we can also train the machine learning model, based on
+the data that we get for that one.
+
 
 
