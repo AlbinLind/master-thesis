@@ -14,18 +14,25 @@ such as AlphaGo, AlphaZero etc.
 However, also the robust job shop scheduling has seen a rise in popularity.
 Companies and academics have realised that the traditional job shop scheduling
 methods are not robust enough to handle the uncertainties in the real world.
+There are two main ways to handle robustness in job shop scheduling. The first
+is to use simulation, where a schedule is tested against different scenarios
+to determine how robust it is. The second is to use surrogate measures, which
+are quick to calculate and give an estimate on how good a schedule is 
+(Grumbach et. al, 2024). There are many different surrogate measures that can
+be used, common ones are the average total slack time and potential critical
+operations (Xiao et. al, 2017). Other ones have also been proposed, but the
+idea is to find quickly computable measures that are supposedly correlated
+with a robust schedule.
 
 ## Research question
 How can we use machine learning methods to help solve the robust job shop
 scheduling problem?
 
 ## Methodology
-The idea is based on the notion that there are two types of robustness techniques that
-can be used. The first is simulation, where a schedule is taken to test
-different scenarios, to determine how robust it is. The second is to use
-surrogate metrics, to give an estimate on how good a schedule is. The idea
-is to build (or improve an already existing) reinforcement learning algorithm
-to create schedules. We then do simulation on these schedules and create features
+The idea is based on the notion that there are two types of robustness 
+techniques that can be used. The idea is to build 
+(or improve an already existing) reinforcement learning algorithm to create 
+schedules. We then do simulation on these schedules and create features
 based on how the schedule looks. These features could be surrogate measures, or
 other features that can quickly be calculated from the schedule. 
 
