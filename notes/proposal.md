@@ -60,6 +60,41 @@ The idea of the study is to find a way to combine the main two methods of
 robust job shop scheduling. Hopefully, this results in performant, efficent,
 and robust schedules.
 
+## Timetable
+There will be approximately a meeting every one to two weeks with the
+supervisor.
+### April
+#### 1st half
+- Literature review
+- Find framework for reinforcement learning algorithms
+- Choose initial surrogate measures
+- Choose simulation scenarios (together with company and based on literature)
+#### 2nd half
+- (start) Implement reinforcement learning algorithm
+- Start introduction
+
+### May
+#### 1st half
+- Finish literature review
+- Write methodology
+- Finish reinforcement learning algorithm
+- Create simulation scenarios
+#### 2nd half
+- Train machine learning model
+- Combine reinforcement learning and machine learning
+- (if time permits) Implement alternative reinforcement learning algorithm with
+  bootstrapping.
+- (start) Write results
+
+### June
+#### 1st half
+- Write results
+- Write discussion
+- Prepare presentation and present
+#### 2nd half
+- Final proofreading
+- Submit thesis
+
 ## Literature
 Caldeira, R. H., & Gnanavelbabu, A. (2021). A simheuristic approach for the
 flexible job shop scheduling problem with stochastic processing times.
