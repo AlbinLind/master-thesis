@@ -54,9 +54,18 @@ robust job shop scheduling. Hopefully, this results in performant, efficent,
 and robust schedules.
 
 ## Literature
+Caldeira, R. H., & Gnanavelbabu, A. (2021). A simheuristic approach for the
+flexible job shop scheduling problem with stochastic processing times.
+_Simulation_, 97(3), 215-236.
+
 Grumbach, F., Müller, A., Reusch, P., & Trojahn, S. (2024). Robust-stable 
 scheduling in dynamic flow shops based on deep reinforcement learning. _Journal
 of Intelligent Manufacturing_, 35(2), 667-686.
 
+Jamili, A. (2016). Robust job shop scheduling problem: Mathematical models,
+exact and heuristic algorithms. _Expert systems with Applications_, 55, 341-350.
+
+Xiao, S., Sun, S., & Jin, J. (2017). Surrogate measures for the robust
+scheduling of stochastic job shop scheduling problems. _Energies_, 10(4), 543.
 
 
