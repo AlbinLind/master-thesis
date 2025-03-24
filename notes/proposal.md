@@ -20,28 +20,28 @@ How can we use machine learning methods to help solve the robust job shop
 scheduling problem?
 
 ## Methodology
-
-The idea is as follows. There are two types of robustness techniques that
+The idea is based on the notion that there are two types of robustness techniques that
 can be used. The first is simulation, where a schedule is taken to test
 different scenarios, to determine how robust it is. The second is to use
 surrogate metrics, to give an estimate on how good a schedule is. The idea
-is to build (or use) a (already existing?) reinforcement learning algorithm
-to create schedules. We then simulate on these schedules and creates features
-based on how the schedule looks. We then train a machine learning model
-(linear regression, random forest, neural network etc.) to predict the
-robustness from the features (these could be surrogate measures for example)
-that we got when simulating. Lastly we train the reinforcement learning model
-to be robust, using a critic that is the machine learning model that we trained.
+is to build (or improve an already existing) reinforcement learning algorithm
+to create schedules. We then do simulation on these schedules and create features
+based on how the schedule looks. These features could be surrogate measures, or
+other features that can quickly be calculated from the schedule. 
 
-This way we can create a robust job shop scheduling algorithm that benefits
-from bothe the efficiency of surrogate measures (and other derived features)
-and the accuracy of simulation.
+We then train a machine learning model (linear regression, random forest,
+neural network etc.) to predict the robustness that we get from the simulation.
+We can then train the reinforcement learning model again, using this machine
+learning model as part of the critic. This way we create a robust job shop
+scheduling algorithm that benefits from both the efficiency of surrogate
+measures (and other derived features) and the accuracy of simulation.
 
----
-### Alternative method of above
-Furthermore, this can likely be done online, meaning that while training the
-reinforcement algorithm, we can also train the machine learning model, based on
-the data that we get for that one. This is likely more complicated.
+### Potential alternative
+Another way is to do the machine learning training while also training the
+reinforcement learning model. This increases complexity, but could potentially
+lead to better computational performance. This approach can be compared to
+bootstrapping in reinforcement learning.
+
 
 ## Data and/or Expected Results
 There will be data available from the company that I will be working with. This
