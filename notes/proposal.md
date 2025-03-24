@@ -110,4 +110,7 @@ exact and heuristic algorithms. _Expert systems with Applications_, 55, 341-350.
 Xiao, S., Sun, S., & Jin, J. (2017). Surrogate measures for the robust
 scheduling of stochastic job shop scheduling problems. _Energies_, 10(4), 543.
 
+## Administration
+I am enrolled in the course: Master's Thesis Business Analytics
+
 
