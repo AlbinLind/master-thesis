@@ -10,7 +10,13 @@ Although the focus on the (written) literature review is on the background of
 the JSSP, I've also researched further into deep reinforcement learning. My
 initial reaction, after having spent a few days looking at the literature, is
 that it can be very complex to get a working model. Furthermore, I believe that
-I have a framework for the model. Currently, the idea is as follows:
+I have a framework for the model. Currently, the idea is outlined at the bottom.
+Next week I hope to finish (for the time being) the robustness literature
+review part. Additionally, I would like to refine the framework, more
+specifically summarise the surrogate measures and the state representation for
+the reinforcement learning model (which also depends on the framework). Perhaps
+also set up the environment for the JSSP, so that in later weeks I can easily
+start developing the model.
 
 1. Train a (pre) deep reinforcement learning model (call this the `pre-model`) on 
    randomly generated JSSP, so that transfer learning can be used, and we are 
