@@ -36,9 +36,10 @@ def _(__file__, json):
     class DispatchingRule(IntEnum):
         RANDOM = 0
         SHORTEST_PROCESSING_TIME = 1
-        MOST_WORK_IN_QUEUE = 2
-        LEAST_WORK_IN_QUEUE = 3
-        EARLIEST_OPERATION = 4
+        LONGEST_PROCESSING_TIME = 2
+        MOST_WORK_IN_QUEUE = 3
+        LEAST_WORK_IN_QUEUE = 4
+        EARLIEST_OPERATION = 5
 
 
     def _random(dispatcher: Dispatcher) -> Operation:
@@ -47,9 +48,11 @@ def _(__file__, json):
         return available_operations[idx]
 
 
-    def _shortest_processing_time(dispatcher: Dispatcher) -> Operation:
+    def _processing_time(dispatcher: Dispatcher, take_max: bool = True) -> Operation:
         available_operations = dispatcher.available_operations()
-        return min(available_operations, key=lambda op: op.duration)
+        func_to_use = max if take_max else min
+        return func_to_use(available_operations, key=lambda op: op.duration)
+
 
     def _work_in_queue(dispatcher: Dispatcher, take_max: bool = True) -> Operation:
         """Return the operation which has the max (or least) work left in its queue."""
@@ -61,17 +64,13 @@ def _(__file__, json):
             job_remaing_work[operation.job_id] += operation.duration
         func_to_use = max if take_max else min
         return func_to_use(
-            dispatcher.available_operations(),
-            key=lambda op: job_remaing_work[operation.job_id]
+            dispatcher.available_operations(), key=lambda op: job_remaing_work[operation.job_id]
         )
+
 
     def _earliest_operation(dispatcher: Dispatcher) -> Operation:
         """Return the operation that is earliest in the job order. Ties are broken arbitrarly."""
-        return min(
-            dispatcher.available_operations(),
-            key=lambda op: op.position_in_job
-        )
-    
+        return min(dispatcher.available_operations(), key=lambda op: op.position_in_job)
 
 
     class JobShopRL(gym.Env):
@@ -81,7 +80,15 @@ def _(__file__, json):
 
             self.dispatcher = Dispatcher(jssp_instance)
 
-            self.observation_space = gym.spaces.Box(0, 1e3, shape=(2,))
+            self.n_jobs = self.instance.num_jobs
+            self.n_operations = max([len(j) for j in self.instance.jobs])
+            self.max_duration = max([op.duration for jobs in self.instance.jobs for op in jobs])
+
+            self.observation_space = gym.spaces.Box(
+                0,
+                np.max(self.instance.durations_matrix_array),
+                shape=(3, self.n_jobs, self.n_operations),
+            )
 
             self.action_space = gym.spaces.Discrete(len(DispatchingRule))
             self._path = None
@@ -91,10 +98,30 @@ def _(__file__, json):
             return self.dispatcher.create_or_get_observer(UnscheduledOperationsObserver)
 
         def _get_obs(self) -> dict[str, float]:
-            return np.array(
-                [self.dispatcher.current_time(), len(self.dispatcher.uncompleted_operations())],
+            # Processing time matrix
+            # Boolean matrix of assigned job
+            # Boolean matrix of completed jobs
+            shape = (self.n_jobs, self.n_operations)
+
+            assigned_jobs = np.zeros(shape=shape)
+            completed_jobs = np.zeros(shape=shape)
+            current_time = self.dispatcher.current_time()
+            for scheduled_op in self.dispatcher.scheduled_operations():
+                job_id = scheduled_op.job_id
+                op_id = scheduled_op.position_in_job
+                assigned_jobs[job_id, op_id] = 1
+                if scheduled_op.end_time <= current_time:
+                    completed_jobs[job_id, op_id] = 1
+
+            obs = np.array(
+                [
+                    self.dispatcher.instance.durations_matrix_array,
+                    assigned_jobs,
+                    completed_jobs,
+                ],
                 dtype=np.float32,
             )
+            return obs
 
         def _do_action(self, action: int) -> None:
             assert action in range(len(DispatchingRule))
@@ -102,7 +129,9 @@ def _(__file__, json):
                 case DispatchingRule.RANDOM:
                     operation = _random(self.dispatcher)
                 case DispatchingRule.SHORTEST_PROCESSING_TIME:
-                    operation = _shortest_processing_time(self.dispatcher)
+                    operation = _processing_time(self.dispatcher, take_max=False)
+                case DispatchingRule.LONGEST_PROCESSING_TIME:
+                    operation = _processing_time(self.dispatcher, take_max=True)
                 case DispatchingRule.LEAST_WORK_IN_QUEUE:
                     operation = _work_in_queue(self.dispatcher, take_max=False)
                 case DispatchingRule.MOST_WORK_IN_QUEUE:
@@ -118,7 +147,10 @@ def _(__file__, json):
                     return self.dispatcher.schedule.makespan()
 
         def _is_done(self) -> bool:
-            return self.observer.num_unscheduled_operations == 0
+            is_done = self.observer.num_unscheduled_operations == 0
+            if is_done:
+                self.save_schedule()
+            return is_done
 
         def _get_info(self) -> dict[str, Any]:
             return {}
@@ -128,7 +160,6 @@ def _(__file__, json):
             self.dispatcher.reset()
 
             obs = self._get_obs()
-            print(obs)
             return obs, self._get_info()
 
         def step(self, action: int):
@@ -136,7 +167,7 @@ def _(__file__, json):
             self._do_action(action)
 
             # Get the reward
-            reward = self._get_reward()
+            reward = -self._get_reward()
 
             terminated = self._is_done()
 
@@ -184,61 +215,270 @@ def _(__file__, json):
 
 
 @app.cell
-def _(JobShopRL, RewardEnum, ft06, gym, np):
+def _(JobShopRL, RewardEnum, ft06, gym):
     import matplotlib.pyplot as plt
 
     env: JobShopRL = gym.make(
         "master_thesis/JSSP-v0", reward_type=RewardEnum.MAKESPAN, jssp_instance=ft06
     )
-    obs, info = env.reset()
-    is_done = False
-    while not is_done:
-        action = np.random.randint(4)
-        obs, reward, is_done, _, info = env.step(action)
+    obs_, info_ = env.reset()
+    is_done_ = False
+    while not is_done_:
+        #action = np.random.randint(1,5)
+        action_ = 4
+        obs_, reward_, is_done_, _, info_ = env.step(action_)
 
     fig, _ = env.render()
     plt.show()
-    return action, env, fig, info, is_done, obs, plt, reward
+    return action_, env, fig, info_, is_done_, obs_, plt, reward_
 
 
 @app.cell
-def _(env):
-    env.unwrapped.save_schedule()
-    return
-
-
-@app.cell
-def _(Path, Schedule, json, np, plot_gantt_chart, plt):
-    def simulate(file: Path, lower_duration: np.typing.NDArray, upper_duration: np.typing.NDArray):
+def _(Path, Schedule, json, np):
+    def simulate(
+        file: Path, lower_duration: np.typing.NDArray, upper_duration: np.typing.NDArray
+    ) -> tuple[np.typing.NDArray, float]:
         assert lower_duration.shape == upper_duration.shape
         rng = np.random.default_rng()
+        makespans = []
         schedule_dict = json.loads(file.read_text())
-        duration_matrix = np.array(schedule_dict["instance"]["duration_matrix"], dtype=int)
+        duration_matrix = np.array(schedule_dict["instance"]["duration_matrix"], dtype=float)
         assert duration_matrix.shape == lower_duration.shape
-        random_durations = rng.integers(lower_duration, upper_duration + 1)
-        duration_matrix += random_durations
-        schedule_dict["instance"]["duration_matrix"] = duration_matrix
+        initial_makespan = Schedule.from_dict(**schedule_dict).makespan()
+        print(f"{initial_makespan=}")
+        for _ in range(400):
+            new_duration_matrix = duration_matrix.copy()
+            random_durations = rng.uniform(lower_duration, upper_duration + 1)
+            new_duration_matrix += random_durations
+            schedule_dict["instance"]["duration_matrix"] = new_duration_matrix
 
-        schedule = Schedule.from_dict(**schedule_dict)
-        print(schedule.makespan())
-        plot_gantt_chart(schedule)
-        plt.show()
-    return (simulate,)
+            schedule = Schedule.from_dict(**schedule_dict)
+            makespans.append(schedule.makespan())
+        print(
+            f"average={np.mean(makespans)}, min={np.min(makespans)}, max={np.max(makespans)}"
+        )
+        return np.array(makespans), initial_makespan
+
+
+    def robustness_measure(makespans: np.typing.NDArray, initial_makespan, alpha: float = 0.95) -> float:
+        return np.quantile((makespans - initial_makespan) / initial_makespan, alpha)
+    return robustness_measure, simulate
 
 
 @app.cell
-def _(Path, __file__, ft06, simulate):
+def _(Path, __file__, ft06, robustness_measure, simulate):
     path = Path(__file__).parent / "ft06" / "debug.json"
 
     duration_matrix = ft06.durations_matrix_array
 
-    alpha = 0.05
+    alpha = 0.3
 
     lower = -duration_matrix * alpha
     upper = duration_matrix * alpha
 
-    simulate(path, lower, upper)
-    return alpha, duration_matrix, lower, path, upper
+    sim_makespans, initial_makespan = simulate(path, lower, upper)
+    robustness = robustness_measure(sim_makespans, initial_makespan, alpha=0.95)
+    print(f"{robustness=}")
+    return (
+        alpha,
+        duration_matrix,
+        initial_makespan,
+        lower,
+        path,
+        robustness,
+        sim_makespans,
+        upper,
+    )
+
+
+@app.cell
+def _():
+    import torch
+    import torch.nn as nn
+    import torch.optim as optim
+    import torch.nn.functional as F
+    from itertools import count
+    import math
+    import random
+
+    from collections import namedtuple, deque
+    Transition = namedtuple('Transition',
+                            ('state', 'action', 'next_state', 'reward'))
+
+    def select_action(state, policy_net, epsilon, n_actions):
+        if random.random() < epsilon:
+            return torch.tensor([[random.randrange(n_actions)]], dtype=torch.long)
+        with torch.no_grad():
+            return policy_net(state).argmax(dim=1, keepdim=True)
+
+    def optimize_model(policy_net: nn.Module, target_net, memory, optimizer, batch_size, gamma):
+        if len(memory) < batch_size:
+            return
+        transitions = memory.sample(batch_size)
+        batch = Transition(*zip(*transitions))
+
+        state_batch = torch.cat(batch.state)
+        action_batch = torch.cat(batch.action)
+        reward_batch = torch.cat(batch.reward)
+        next_state_batch = torch.cat(batch.next_state)
+
+        q_values = policy_net(state_batch).gather(1, action_batch)
+
+        next_q_values = target_net(next_state_batch).max(1)[0].detach()
+
+        expected_q_values = reward_batch.squeeze() + gamma * next_q_values
+
+        loss = F.mse_loss(q_values.squeeze(), expected_q_values)
+
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+
+    class ReplayMemory(object):
+
+        def __init__(self, capacity):
+            self.memory = deque([], maxlen=capacity)
+
+        def push(self, *args):
+            """Save a transition"""
+            self.memory.append(Transition(*args))
+
+        def sample(self, batch_size):
+            return random.sample(self.memory, batch_size)
+
+        def __len__(self):
+            return len(self.memory)
+
+    class DQN(nn.Module):
+
+        def __init__(self, input_channels, input_height, input_width, n_actions):
+            super(DQN, self).__init__()
+            self.conv = nn.Conv2d(in_channels=input_channels, out_channels=8, kernel_size=(1,1))
+            self.flattened_size = 8 * input_height * input_width
+
+            self.fc = nn.Linear(self.flattened_size, 100)
+            self.out = nn.Linear(100, n_actions)
+        
+
+        # Called with either one element to determine next action, or a batch
+        # during optimization. Returns tensor([[left0exp,right0exp]...]).
+        def forward(self, x):
+            x = self.conv(x)
+            x = F.relu(x)
+            x = x.view(x.size(0), -1) # Flatten
+            x = self.fc(x)
+            x = F.relu(x)
+            x = self.out(x)
+            return F.softmax(x)
+        
+    return (
+        DQN,
+        F,
+        ReplayMemory,
+        Transition,
+        count,
+        deque,
+        math,
+        namedtuple,
+        nn,
+        optim,
+        optimize_model,
+        random,
+        select_action,
+        torch,
+    )
+
+
+@app.cell
+def _(
+    DQN,
+    DispatchingRule,
+    ReplayMemory,
+    env,
+    np,
+    optim,
+    optimize_model,
+    select_action,
+    torch,
+):
+    n_actions = len(DispatchingRule)
+    obs_shape = env.observation_space.shape
+    input_channels, input_height, input_width = obs_shape
+    device = torch.device("cpu")
+
+    policy_net = DQN(input_channels, input_height, input_width, n_actions).to(device)
+    target_net = DQN(input_channels, input_height, input_width, n_actions).to(device)
+    target_net.load_state_dict(policy_net.state_dict())
+    target_net.eval()
+
+    optimizer = optim.Adam(policy_net.parameters(), lr=1e-3)
+    memory = ReplayMemory(10000)
+
+    num_episodes = 500
+    batch_size = 64
+    gamma = 0.99
+    epsilon_start = 1.0
+    epsilon_end = 0.05
+    epsilon_decay = 500
+
+    for episode in range(num_episodes):
+        obs, _ = env.reset()
+        state = torch.tensor(obs, dtype=torch.float32, device=device).unsqueeze(0).unsqueeze(0)  # Add batch and channel dims
+
+        epsilon = epsilon_end + (epsilon_start - epsilon_end) * \
+                  np.exp(-1. * episode / epsilon_decay)
+
+        total_reward = 0
+        done = False
+
+        while not done:
+            action = select_action(state, policy_net, epsilon, n_actions)
+            next_obs, reward, terminated, truncated, _ = env.step(action.item())
+            done = terminated or truncated
+
+            next_state = torch.tensor(next_obs, dtype=torch.float32, device=device).unsqueeze(0).unsqueeze(0)
+
+            reward_tensor = torch.tensor([[reward]], dtype=torch.float32, device=device)
+            memory.push(state, action, next_state, reward_tensor)
+            state = next_state
+            total_reward += reward
+
+            optimize_model(policy_net, target_net, memory, optimizer, batch_size, gamma)
+
+        if episode % 10 == 0:
+            target_net.load_state_dict(policy_net.state_dict())
+            print(f"Episode {episode}, Total Reward: {total_reward}")
+    return (
+        action,
+        batch_size,
+        device,
+        done,
+        episode,
+        epsilon,
+        epsilon_decay,
+        epsilon_end,
+        epsilon_start,
+        gamma,
+        input_channels,
+        input_height,
+        input_width,
+        memory,
+        n_actions,
+        next_obs,
+        next_state,
+        num_episodes,
+        obs,
+        obs_shape,
+        optimizer,
+        policy_net,
+        reward,
+        reward_tensor,
+        state,
+        target_net,
+        terminated,
+        total_reward,
+        truncated,
+    )
 
 
 if __name__ == "__main__":
