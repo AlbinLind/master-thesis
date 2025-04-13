@@ -8,5 +8,7 @@ dependencies = [
     "job-shop-lib>=1.0.0",
     "marimo>=0.11.16",
     "numpy>=1.4",
+    "ray[rllib]>=2.44.1",
     "ruff>=0.9.9",
+    "stable-baselines3[extra]>=2.6.0",
 ]

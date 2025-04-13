@@ -34,12 +34,12 @@ def _(__file__, json):
 
 
     class DispatchingRule(IntEnum):
-        RANDOM = 0
-        SHORTEST_PROCESSING_TIME = 1
-        LONGEST_PROCESSING_TIME = 2
-        MOST_WORK_IN_QUEUE = 3
-        LEAST_WORK_IN_QUEUE = 4
-        EARLIEST_OPERATION = 5
+        SHORTEST_PROCESSING_TIME = 0
+        LONGEST_PROCESSING_TIME = 1
+        MOST_WORK_IN_QUEUE = 2
+        LEAST_WORK_IN_QUEUE = 3
+        EARLIEST_OPERATION = 4
+        RANDOM = 5
 
 
     def _random(dispatcher: Dispatcher) -> Operation:
@@ -84,9 +84,14 @@ def _(__file__, json):
             self.n_operations = max([len(j) for j in self.instance.jobs])
             self.max_duration = max([op.duration for jobs in self.instance.jobs for op in jobs])
 
+            self.shape = (self.n_jobs, self.n_operations)
+            low = np.zeros((3, *self.shape))
+            high = np.ones((3, *self.shape))
+            high[0,:,:] = self.max_duration
+
             self.observation_space = gym.spaces.Box(
-                0,
-                np.max(self.instance.durations_matrix_array),
+                low,
+                high,
                 shape=(3, self.n_jobs, self.n_operations),
             )
 
@@ -101,10 +106,9 @@ def _(__file__, json):
             # Processing time matrix
             # Boolean matrix of assigned job
             # Boolean matrix of completed jobs
-            shape = (self.n_jobs, self.n_operations)
 
-            assigned_jobs = np.zeros(shape=shape)
-            completed_jobs = np.zeros(shape=shape)
+            assigned_jobs = np.zeros(shape=self.shape)
+            completed_jobs = np.zeros(shape=self.shape)
             current_time = self.dispatcher.current_time()
             for scheduled_op in self.dispatcher.scheduled_operations():
                 job_id = scheduled_op.job_id
@@ -138,13 +142,30 @@ def _(__file__, json):
                     operation = _work_in_queue(self.dispatcher, take_max=True)
                 case DispatchingRule.EARLIEST_OPERATION:
                     operation = _earliest_operation(self.dispatcher)
+                case _:
+                    msg = f"Invalid action {action}"
+                    raise ValueError(msg)
 
             self.dispatcher.dispatch(operation=operation)
 
         def _get_reward(self) -> float:
+            # A higher score is better
             match self.reward_type:
                 case RewardEnum.MAKESPAN:
-                    return self.dispatcher.schedule.makespan()
+                    if self._is_done():
+                        return -(self.dispatcher.schedule.makespan() - 55.0) / 55.0
+                    """Returns utilization percentage for each machine."""
+                    total_time = max(1, self.dispatcher.schedule.makespan())  # Avoid division by zero
+                    machine_busy_time = np.zeros(self.instance.num_machines)
+        
+                    for m_id, m_schedule in enumerate(self.dispatcher.schedule.schedule):
+                        machine_busy_time[m_id] = sum(
+                            op.operation.duration for op in m_schedule
+                        )
+        
+                    return np.sum(machine_busy_time / total_time)
+                    #else:
+                    #    return 0.0
 
         def _is_done(self) -> bool:
             is_done = self.observer.num_unscheduled_operations == 0
@@ -167,7 +188,7 @@ def _(__file__, json):
             self._do_action(action)
 
             # Get the reward
-            reward = -self._get_reward()
+            reward = self._get_reward()
 
             terminated = self._is_done()
 
@@ -231,6 +252,38 @@ def _(JobShopRL, RewardEnum, ft06, gym):
     fig, _ = env.render()
     plt.show()
     return action_, env, fig, info_, is_done_, obs_, plt, reward_
+
+
+@app.cell
+def _(RewardEnum, ft06, plt):
+    from stable_baselines3 import A2C
+    from stable_baselines3.common.env_util import make_vec_env
+
+    vec_env = make_vec_env("master_thesis/JSSP-v0", n_envs=8, env_kwargs=dict(jssp_instance=ft06, reward_type=RewardEnum.MAKESPAN))
+    model = A2C("MlpPolicy", vec_env, verbose=1, policy_kwargs=dict(normalize_images=False), seed=14234)
+    model.learn(total_timesteps=100_000)
+    vec_env = model.get_env()
+    obs = vec_env.reset()
+    done = False
+    for _ in range(35):
+        action, _state = model.predict(obs, deterministic=True)
+        obs, reward, done, info = vec_env.step(action)
+    vec_env.render_mode = "human"
+    vec_env.render()
+    plt.show()
+    return A2C, action, done, info, make_vec_env, model, obs, reward, vec_env
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""# Simulation""")
+    return
+
+
+@app.cell
+def _():
+    import marimo as mo
+    return (mo,)
 
 
 @app.cell
@@ -300,185 +353,164 @@ def _():
     from itertools import count
     import math
     import random
-
-    from collections import namedtuple, deque
-    Transition = namedtuple('Transition',
-                            ('state', 'action', 'next_state', 'reward'))
-
-    def select_action(state, policy_net, epsilon, n_actions):
-        if random.random() < epsilon:
-            return torch.tensor([[random.randrange(n_actions)]], dtype=torch.long)
-        with torch.no_grad():
-            return policy_net(state).argmax(dim=1, keepdim=True)
-
-    def optimize_model(policy_net: nn.Module, target_net, memory, optimizer, batch_size, gamma):
-        if len(memory) < batch_size:
-            return
-        transitions = memory.sample(batch_size)
-        batch = Transition(*zip(*transitions))
-
-        state_batch = torch.cat(batch.state)
-        action_batch = torch.cat(batch.action)
-        reward_batch = torch.cat(batch.reward)
-        next_state_batch = torch.cat(batch.next_state)
-
-        q_values = policy_net(state_batch).gather(1, action_batch)
-
-        next_q_values = target_net(next_state_batch).max(1)[0].detach()
-
-        expected_q_values = reward_batch.squeeze() + gamma * next_q_values
-
-        loss = F.mse_loss(q_values.squeeze(), expected_q_values)
-
-        optimizer.zero_grad()
-        loss.backward()
-        optimizer.step()
-
-    class ReplayMemory(object):
-
-        def __init__(self, capacity):
-            self.memory = deque([], maxlen=capacity)
-
-        def push(self, *args):
-            """Save a transition"""
-            self.memory.append(Transition(*args))
-
-        def sample(self, batch_size):
-            return random.sample(self.memory, batch_size)
-
-        def __len__(self):
-            return len(self.memory)
-
-    class DQN(nn.Module):
-
-        def __init__(self, input_channels, input_height, input_width, n_actions):
-            super(DQN, self).__init__()
-            self.conv = nn.Conv2d(in_channels=input_channels, out_channels=8, kernel_size=(1,1))
-            self.flattened_size = 8 * input_height * input_width
-
-            self.fc = nn.Linear(self.flattened_size, 100)
-            self.out = nn.Linear(100, n_actions)
-        
-
-        # Called with either one element to determine next action, or a batch
-        # during optimization. Returns tensor([[left0exp,right0exp]...]).
-        def forward(self, x):
-            x = self.conv(x)
-            x = F.relu(x)
-            x = x.view(x.size(0), -1) # Flatten
-            x = self.fc(x)
-            x = F.relu(x)
-            x = self.out(x)
-            return F.softmax(x)
-        
-    return (
-        DQN,
-        F,
-        ReplayMemory,
-        Transition,
-        count,
-        deque,
-        math,
-        namedtuple,
-        nn,
-        optim,
-        optimize_model,
-        random,
-        select_action,
-        torch,
-    )
+    return F, count, math, nn, optim, random, torch
 
 
 @app.cell
 def _(
-    DQN,
     DispatchingRule,
-    ReplayMemory,
+    F,
+    Transition,
+    deque,
     env,
+    nn,
     np,
     optim,
-    optimize_model,
-    select_action,
+    plt,
+    random,
     torch,
 ):
-    n_actions = len(DispatchingRule)
-    obs_shape = env.observation_space.shape
-    input_channels, input_height, input_width = obs_shape
-    device = torch.device("cpu")
 
-    policy_net = DQN(input_channels, input_height, input_width, n_actions).to(device)
-    target_net = DQN(input_channels, input_height, input_width, n_actions).to(device)
-    target_net.load_state_dict(policy_net.state_dict())
-    target_net.eval()
 
-    optimizer = optim.Adam(policy_net.parameters(), lr=1e-3)
-    memory = ReplayMemory(10000)
 
-    num_episodes = 500
-    batch_size = 64
-    gamma = 0.99
-    epsilon_start = 1.0
-    epsilon_end = 0.05
-    epsilon_decay = 500
+    def _():
+        def select_action(state, policy_net, epsilon, n_actions):
+            if random.random() < epsilon:
+                return torch.tensor([[random.randrange(n_actions)]], dtype=torch.long)
+            with torch.no_grad():
+                return policy_net(state).argmax(dim=1, keepdim=True)
+    
+        def optimize_model(policy_net: nn.Module, target_net, memory, optimizer, batch_size, gamma):
+            if len(memory) < batch_size:
+                return
+            transitions = memory.sample(batch_size)
+            batch = Transition(*zip(*transitions))
+    
+            state_batch = torch.cat(batch.state)
+            action_batch = torch.cat(batch.action)
+            reward_batch = torch.cat(batch.reward)
+            next_state_batch = torch.cat(batch.next_state)
+    
+            q_values = policy_net(state_batch).gather(1, action_batch)
+    
+            next_q_values = target_net(next_state_batch).max(1)[0].detach()
+    
+            expected_q_values = reward_batch.squeeze() + gamma * next_q_values
+    
+            loss = F.mse_loss(q_values.squeeze(), expected_q_values)
+    
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+    
+        class ReplayMemory(object):
+    
+            def __init__(self, capacity):
+                self.memory = deque([], maxlen=capacity)
+    
+            def push(self, *args):
+                """Save a transition"""
+                self.memory.append(Transition(*args))
+    
+            def sample(self, batch_size):
+                return random.sample(self.memory, batch_size)
+    
+            def __len__(self):
+                return len(self.memory)
+    
+        class DQN(nn.Module):
+    
+            def __init__(self, input_channels, input_height, input_width, n_actions):
+                super(DQN, self).__init__()
+                self.conv = nn.Conv2d(in_channels=input_channels, out_channels=8, kernel_size=(1,1))
+                self.flattened_size = 8 * input_height * input_width
+    
+                self.fc = nn.Linear(self.flattened_size, 100)
+                self.out = nn.Linear(100, n_actions)
+            
+    
+            # Called with either one element to determine next action, or a batch
+            # during optimization. Returns tensor([[left0exp,right0exp]...]).
+            def forward(self, x):
+                x = self.conv(x)
+                x = F.relu(x)
+                x = x.view(x.size(0), -1) # Flatten
+                x = self.fc(x)
+                x = F.relu(x)
+                x = self.out(x)
+                return x
+        n_actions = len(DispatchingRule)
+        obs_shape = env.observation_space.shape
+        input_channels, input_height, input_width = obs_shape
+        device = torch.device("cpu")
+    
+        policy_net = DQN(input_channels, input_height, input_width, n_actions).to(device)
+        target_net = DQN(input_channels, input_height, input_width, n_actions).to(device)
+        target_net.load_state_dict(policy_net.state_dict())
+        target_net.eval()
+    
+        optimizer = optim.Adam(policy_net.parameters(), lr=1e-4)
+        memory = ReplayMemory(10000)
+    
+        num_episodes = 500
+        num_epochs = 5
+        batch_size = 64
+        gamma = 0.99
+        epsilon_start = 1.0
+        epsilon_end = 0.05
+        epsilon_decay = 500
+    
+        for epoch in range(num_epochs):
+            print("="*20, f"Epoch {epoch:2}", "=" * 20)
+            for episode in range(num_episodes):
+                obs, _ = env.reset()
+                state = torch.tensor(obs, dtype=torch.float32, device=device).unsqueeze(0)  # Add batch and channel dims
+        
+                epsilon = epsilon_end + (epsilon_start - epsilon_end) * \
+                          np.exp(-1. * episode / epsilon_decay)
+        
+                total_reward = 0
+                done = False
+        
+                while not done:
+                    action = select_action(state, policy_net, epsilon, n_actions)
+                    next_obs, reward, terminated, truncated, _ = env.step(action.item())
+                    done = terminated or truncated
+        
+                    next_state = torch.tensor(next_obs, dtype=torch.float32, device=device).unsqueeze(0)
+        
+                    reward_tensor = torch.tensor([[reward]], dtype=torch.float32, device=device)
+                    memory.push(state, action, next_state, reward_tensor)
+                    state = next_state
+                    total_reward += reward
+        
+                    optimize_model(policy_net, target_net, memory, optimizer, batch_size, gamma)
+        
+                if episode % 10 == 0:
+                    target_net.load_state_dict(policy_net.state_dict())
+                    print(f"Episode {episode}, Total Reward: {total_reward}, Makespan: {reward}")
+        s, _ = env.reset()
+        s = torch.tensor(s, dtype=torch.float32, device=device).unsqueeze(0)  # Add batch and channel dims
+    
+        completed = False
+    
+        while not completed:
+            a = select_action(s, policy_net, 0.0, n_actions)
+            print(DispatchingRule(int(a[0][0])).name)
+            next_s, r, t, _, _ = env.step(a.item())
+            completed = t
+    
+            next_s = torch.tensor(next_s, dtype=torch.float32, device=device).unsqueeze(0)
+    
+            r_tensor = torch.tensor([[r]], dtype=torch.float32, device=device)
+            memory.push(r, a, next_s, r_tensor)
+            s = next_s
+    
+        env.render()
+        plt.show()
 
-    for episode in range(num_episodes):
-        obs, _ = env.reset()
-        state = torch.tensor(obs, dtype=torch.float32, device=device).unsqueeze(0).unsqueeze(0)  # Add batch and channel dims
-
-        epsilon = epsilon_end + (epsilon_start - epsilon_end) * \
-                  np.exp(-1. * episode / epsilon_decay)
-
-        total_reward = 0
-        done = False
-
-        while not done:
-            action = select_action(state, policy_net, epsilon, n_actions)
-            next_obs, reward, terminated, truncated, _ = env.step(action.item())
-            done = terminated or truncated
-
-            next_state = torch.tensor(next_obs, dtype=torch.float32, device=device).unsqueeze(0).unsqueeze(0)
-
-            reward_tensor = torch.tensor([[reward]], dtype=torch.float32, device=device)
-            memory.push(state, action, next_state, reward_tensor)
-            state = next_state
-            total_reward += reward
-
-            optimize_model(policy_net, target_net, memory, optimizer, batch_size, gamma)
-
-        if episode % 10 == 0:
-            target_net.load_state_dict(policy_net.state_dict())
-            print(f"Episode {episode}, Total Reward: {total_reward}")
-    return (
-        action,
-        batch_size,
-        device,
-        done,
-        episode,
-        epsilon,
-        epsilon_decay,
-        epsilon_end,
-        epsilon_start,
-        gamma,
-        input_channels,
-        input_height,
-        input_width,
-        memory,
-        n_actions,
-        next_obs,
-        next_state,
-        num_episodes,
-        obs,
-        obs_shape,
-        optimizer,
-        policy_net,
-        reward,
-        reward_tensor,
-        state,
-        target_net,
-        terminated,
-        total_reward,
-        truncated,
-    )
+    
+    return
 
 
 if __name__ == "__main__":
