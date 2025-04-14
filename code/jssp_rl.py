@@ -1,0 +1,374 @@
+import marimo
+
+__generated_with = "0.11.16"
+app = marimo.App(width="medium")
+
+
+@app.cell
+def _():
+    from job_shop_lib.benchmarking import load_benchmark_instance
+    from job_shop_lib.reinforcement_learning import (
+        SingleJobShopGraphEnv,
+        MultiJobShopGraphEnv,
+        MakespanReward,
+        RewardObserver,
+        RenderConfig,
+    )
+    from job_shop_lib.graphs import JobShopGraph, build_disjunctive_graph
+    from job_shop_lib.graphs.graph_updaters import ResidualGraphUpdater, GraphUpdater
+    import gymnasium as gym
+    from typing import Sequence, Callable, override
+    from job_shop_lib.dispatching import (
+        Dispatcher,
+        DispatcherObserverConfig,
+        filter_dominated_operations,
+    )
+    from job_shop_lib.dispatching.feature_observers import (
+        FeatureObserverType,
+        FeatureType,
+        FeatureObserver,
+        FeatureObserverConfig,
+    )
+    import job_shop_lib.dispatching.feature_observers as jssp_features
+    from job_shop_lib import Operation
+    from enum import IntEnum
+    import matplotlib.pyplot as plt
+    from stable_baselines3 import PPO
+    from stable_baselines3.common.env_util import make_vec_env
+    from stable_baselines3.common.torch_layers import BaseFeaturesExtractor, CombinedExtractor
+    import torch.nn as nn
+    import torch
+    import numpy as np
+    return (
+        BaseFeaturesExtractor,
+        Callable,
+        CombinedExtractor,
+        Dispatcher,
+        DispatcherObserverConfig,
+        FeatureObserver,
+        FeatureObserverConfig,
+        FeatureObserverType,
+        FeatureType,
+        GraphUpdater,
+        IntEnum,
+        JobShopGraph,
+        MakespanReward,
+        MultiJobShopGraphEnv,
+        Operation,
+        PPO,
+        RenderConfig,
+        ResidualGraphUpdater,
+        RewardObserver,
+        Sequence,
+        SingleJobShopGraphEnv,
+        build_disjunctive_graph,
+        filter_dominated_operations,
+        gym,
+        jssp_features,
+        load_benchmark_instance,
+        make_vec_env,
+        nn,
+        np,
+        override,
+        plt,
+        torch,
+    )
+
+
+@app.cell
+def _(Dispatcher, IntEnum, Operation, np):
+    class DispatchingRule(IntEnum):
+        SHORTEST_PROCESSING_TIME = 0
+        LONGEST_PROCESSING_TIME = 1
+        MOST_WORK_IN_QUEUE = 2
+        LEAST_WORK_IN_QUEUE = 3
+        EARLIEST_OPERATION = 4
+        LATEST_OPERATION = 5
+        # RANDOM = 5
+
+
+    def random(dispatcher: Dispatcher) -> Operation:
+        available_operations = dispatcher.available_operations()
+        idx = np.random.randint(0, len(available_operations))
+        return available_operations[idx]
+
+
+    def processing_time(dispatcher: Dispatcher, take_max: bool = True) -> Operation:
+        available_operations = dispatcher.available_operations()
+        func_to_use = max if take_max else min
+        return func_to_use(available_operations, key=lambda op: op.duration)
+
+
+    def work_in_queue(dispatcher: Dispatcher, take_max: bool = True) -> Operation:
+        """Return the operation which has the max (or least) work left in its queue."""
+        # Select the job with the smallest sum of processing time of
+        # the remaining jobs. (Deep reinforcement learning for dynamic scheduling
+        # of a flexible job shop, 2022)
+        job_remaing_work = [0] * dispatcher.instance.num_jobs
+        for operation in dispatcher.uncompleted_operations():
+            job_remaing_work[operation.job_id] += operation.duration
+        func_to_use = max if take_max else min
+        return func_to_use(
+            dispatcher.available_operations(), key=lambda op: job_remaing_work[operation.job_id]
+        )
+
+
+    def operation_position(dispatcher: Dispatcher, take_max: bool = False) -> Operation:
+        """Return the operation that is earliest in the job order. Ties are broken arbitrarly."""
+        func_to_use = max if take_max else min
+        return func_to_use(dispatcher.available_operations(), key=lambda op: op.position_in_job)
+    return (
+        DispatchingRule,
+        operation_position,
+        processing_time,
+        random,
+        work_in_queue,
+    )
+
+
+@app.cell
+def _(
+    Callable,
+    Dispatcher,
+    DispatcherObserverConfig,
+    DispatchingRule,
+    FeatureObserver,
+    FeatureObserverConfig,
+    FeatureObserverType,
+    FeatureType,
+    GraphUpdater,
+    JobShopGraph,
+    MakespanReward,
+    Operation,
+    RenderConfig,
+    ResidualGraphUpdater,
+    RewardObserver,
+    Sequence,
+    SingleJobShopGraphEnv,
+    build_disjunctive_graph,
+    filter_dominated_operations,
+    gym,
+    jssp_features,
+    load_benchmark_instance,
+    operation_position,
+    override,
+    processing_time,
+    work_in_queue,
+):
+    ft06 = load_benchmark_instance("ft06")
+    ft06_graph = build_disjunctive_graph(ft06)
+
+
+    class JobShopEnv(SingleJobShopGraphEnv):
+        def __init__(
+            self,
+            job_shop_graph: JobShopGraph,
+            feature_observer_configs: Sequence[
+                str | FeatureObserverType | type[FeatureObserver] | FeatureObserverConfig
+            ],
+            reward_function_config: DispatcherObserverConfig[
+                type[RewardObserver]
+            ] = DispatcherObserverConfig(class_type=MakespanReward),
+            graph_updater_config: DispatcherObserverConfig[
+                type[GraphUpdater]
+            ] = DispatcherObserverConfig(class_type=ResidualGraphUpdater),
+            ready_operations_filter: Callable[[Dispatcher, list[Operation]], list[Operation]]
+            | None = filter_dominated_operations,
+            render_mode: str | None = None,
+            render_config: RenderConfig | None = None,
+            use_padding: bool = True,
+        ) -> None:
+            super().__init__(
+                job_shop_graph=job_shop_graph,
+                feature_observer_configs=feature_observer_configs,
+                reward_function_config=reward_function_config,
+                graph_updater_config=graph_updater_config,
+                ready_operations_filter=ready_operations_filter,
+                render_mode=render_mode,
+                render_config=render_config,
+                use_padding=use_padding,
+            )
+            self.action_space = gym.spaces.Discrete(len(DispatchingRule))
+        
+
+        @override
+        def step(self, action: DispatchingRule) -> tuple[dict, float, bool, bool, dict]:
+            match action:
+                #case DispatchingRule.RANDOM:
+                    #operation = _random(self.dispatcher)
+                case DispatchingRule.SHORTEST_PROCESSING_TIME:
+                    operation = processing_time(self.dispatcher, take_max=False)
+                case DispatchingRule.LONGEST_PROCESSING_TIME:
+                    operation = processing_time(self.dispatcher, take_max=True)
+                case DispatchingRule.LEAST_WORK_IN_QUEUE:
+                    operation = work_in_queue(self.dispatcher, take_max=False)
+                case DispatchingRule.MOST_WORK_IN_QUEUE:
+                    operation = work_in_queue(self.dispatcher, take_max=True)
+                case DispatchingRule.EARLIEST_OPERATION:
+                    operation = operation_position(self.dispatcher, take_max=False)
+                case DispatchingRule.LATEST_OPERATION:
+                    operation = operation_position(self.dispatcher, take_max=True)
+                case _:
+                    msg = f"Invalid action {action}"
+                    raise ValueError(msg)
+
+            self.dispatcher.dispatch(operation=operation)
+            obs = self.get_observation()
+            reward = self.reward_function.last_reward
+            done = self.dispatcher.schedule.is_complete()
+            truncated = False
+            info = {
+                "feature_names": self.composite_observer.column_names,
+                "available_operations_with_ids": (self.get_available_actions_with_ids()),
+            }
+            return obs, reward, done, truncated, info
+
+        @override
+        def _get_observation(self):
+            return super()._get_observation()
+            return self._get_edge_index()
+
+        @override
+        def _get_observation_space(self) -> gym.spaces.Dict:
+            obs_space = super()._get_observation_space()
+            obs_space["edge_index"] = gym.spaces.Box(
+                low=-1,
+                high=len(self.job_shop_graph.nodes) + 1,
+                shape=(2, self.job_shop_graph.num_edges)
+            )
+            return obs_space
+
+
+    feature_observer_configs = [
+        DispatcherObserverConfig(
+            jssp_features.FeatureObserverType.IS_READY, kwargs={"feature_types": [FeatureType.JOBS]}
+        ),
+        DispatcherObserverConfig(
+            jssp_features.FeatureObserverType.REMAINING_OPERATIONS, kwargs={"feature_types": [FeatureType.JOBS]}
+        ),
+    ]
+
+    env = JobShopEnv(job_shop_graph=ft06_graph, feature_observer_configs=feature_observer_configs)
+    env.observation_space
+    return JobShopEnv, env, feature_observer_configs, ft06, ft06_graph
+
+
+@app.cell
+def _(env):
+    _done = False
+    _obs, _ = env.reset()
+    print(_)
+    #while not _done:
+    for i in range(36):
+        _action = 4
+        if i == 15:
+            print(_obs)
+        _obs, _reward, _done, *_ = env.step(_action)
+
+    env.render_mode = "human"
+    env.render()
+    return (i,)
+
+
+@app.cell
+def _(
+    BaseFeaturesExtractor,
+    JobShopEnv,
+    PPO,
+    feature_observer_configs,
+    ft06_graph,
+    gym,
+    make_vec_env,
+    nn,
+    torch,
+):
+
+
+    class CustomCNN(BaseFeaturesExtractor):
+        def __init__(self, observation_space, features_dim: int = 256):
+            super().__init__(observation_space, features_dim)
+            n_input_channels = observation_space.shape[0]
+            self.cnn = nn.Sequential(
+                nn.Conv2d(n_input_channels, 16, kernel_size=1), nn.ReLU(), nn.Flatten()
+            )
+
+            with torch.no_grad():
+                n_flatten = self.cnn(torch.as_tensor(observation_space.sample()[None]).float()).shape[1]
+            self.linear = nn.Sequential(nn.Linear(n_flatten, features_dim), nn.ReLU())
+
+        def forward(self, x):
+            return self.linear(self.cnn(x))
+
+    class CustomCombinedExtractor(BaseFeaturesExtractor):
+        def __init__(self, observation_space: gym.spaces.Dict):
+            super().__init__(observation_space, features_dim=1)
+
+            extractors = {}
+            total_concat_size = 0
+            # We need to know size of the output of this extractor,
+            # so go over all the spaces and compute output feature sizes
+            for key, subspace in observation_space.spaces.items():
+                if key == "edge_index":
+                    n_input_channels = subspace.shape[0]
+                    extractors[key] = nn.Sequential(
+                        nn.Conv2d(n_input_channels, 16, kernel_size=1), nn.ReLU(), nn.Flatten()
+                    )
+                    total_concat_size += 16 * n_input_channels
+                elif key == "removed_nodes":
+                    # Run through a simple MLP
+                    extractors[key] = nn.Linear(subspace.shape[0], 16)
+                    total_concat_size += 16
+
+            self.extractors = nn.ModuleDict(extractors)
+
+            # Update the features dim manually
+            self._features_dim = total_concat_size
+
+        def forward(self, observations) -> torch.Tensor:
+            encoded_tensor_list = []
+
+            # self.extractors contain nn.Modules that do all the processing.
+            for key, extractor in self.extractors.items():
+                encoded_tensor_list.append(extractor(observations[key]))
+            # Return a (B, self._features_dim) PyTorch tensor, where B is batch dimension.
+            return torch.cat(encoded_tensor_list, dim=1)
+
+    vec_env = make_vec_env(
+        JobShopEnv,
+        n_envs=8,
+        env_kwargs=dict(
+            job_shop_graph=ft06_graph, feature_observer_configs=feature_observer_configs
+        )
+    )
+
+    policy_kwargs = dict(normalize_images=False, 
+                         #features_extractor_class=CustomCNN
+                         #features_extractor_class=CustomCombinedExtractor
+                        )
+
+    model = PPO("MultiInputPolicy", vec_env, verbose=1, policy_kwargs=policy_kwargs, seed=427839)
+    model.learn(total_timesteps=100_000)
+
+    return CustomCNN, CustomCombinedExtractor, model, policy_kwargs, vec_env
+
+
+@app.cell
+def _(model, np, vec_env):
+    _vec_env = model.get_env()
+    _obs = _vec_env.reset()
+    _done = [False]
+    while not np.all(_done):
+        _action, _state = model.predict(_obs, deterministic=True)
+        _obs, _reward, _done, _info = vec_env.step(_action)
+    _vec_env.render_mode = "human"
+    _vec_env.render("human")
+    return
+
+
+@app.cell
+def _():
+    return
+
+
+if __name__ == "__main__":
+    app.run()
