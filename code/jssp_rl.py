@@ -7,6 +7,7 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     from job_shop_lib.benchmarking import load_benchmark_instance
+    from job_shop_lib.generation import InstanceGenerator, GeneralInstanceGenerator
     from job_shop_lib.reinforcement_learning import (
         SingleJobShopGraphEnv,
         MultiJobShopGraphEnv,
@@ -49,7 +50,9 @@ def _():
         FeatureObserverConfig,
         FeatureObserverType,
         FeatureType,
+        GeneralInstanceGenerator,
         GraphUpdater,
+        InstanceGenerator,
         IntEnum,
         JobShopGraph,
         MakespanReward,
@@ -189,7 +192,8 @@ def _(
                 use_padding=use_padding,
             )
             self.action_space = gym.spaces.Discrete(len(DispatchingRule))
-        
+            self.feature_observer_configs = feature_observer_configs
+
 
         @override
         def step(self, action: DispatchingRule) -> tuple[dict, float, bool, bool, dict]:
@@ -247,10 +251,146 @@ def _(
             jssp_features.FeatureObserverType.REMAINING_OPERATIONS, kwargs={"feature_types": [FeatureType.JOBS]}
         ),
     ]
-
     env = JobShopEnv(job_shop_graph=ft06_graph, feature_observer_configs=feature_observer_configs)
     env.observation_space
     return JobShopEnv, env, feature_observer_configs, ft06, ft06_graph
+
+
+@app.cell
+def _(
+    Callable,
+    Dispatcher,
+    DispatcherObserverConfig,
+    FeatureObserverConfig,
+    GraphUpdater,
+    InstanceGenerator,
+    JobShopEnv,
+    JobShopGraph,
+    MakespanReward,
+    MultiJobShopGraphEnv,
+    Operation,
+    RenderConfig,
+    ResidualGraphUpdater,
+    RewardObserver,
+    Sequence,
+    filter_dominated_operations,
+    gym,
+):
+    from copy import deepcopy
+    from job_shop_lib.graphs import build_resource_task_graph
+    from job_shop_lib import JobShopInstance
+    from job_shop_lib.reinforcement_learning import ObservationDict
+    from typing import Any
+
+    class MultiJobShopEnv(MultiJobShopGraphEnv):
+        def __init__(
+            self,
+            instance_generator: InstanceGenerator,
+            feature_observer_configs: Sequence[FeatureObserverConfig],
+            graph_initializer: Callable[
+                [JobShopInstance], JobShopGraph
+            ] = build_resource_task_graph,
+            graph_updater_config: DispatcherObserverConfig[
+                type[GraphUpdater]
+            ] = DispatcherObserverConfig(class_type=ResidualGraphUpdater),
+            ready_operations_filter: Callable[
+                [Dispatcher, list[Operation]], list[Operation]
+            ] = filter_dominated_operations,
+            reward_function_config: DispatcherObserverConfig[
+                type[RewardObserver]
+            ] = DispatcherObserverConfig(class_type=MakespanReward),
+            render_mode: str | None = None,
+            render_config: RenderConfig|None = None,
+            use_padding: bool = True,
+        ) -> None:
+            super().__init__(
+                instance_generator=instance_generator,
+                feature_observer_configs=feature_observer_configs,
+                graph_initializer=graph_initializer,
+                graph_updater_config=graph_updater_config,
+                ready_operations_filter=ready_operations_filter,
+                reward_function_config=reward_function_config,
+                render_mode=render_mode,
+                render_config=render_config,
+                use_padding=use_padding
+            )
+
+            # Create an instance with the maximum size
+            instance_with_max_size = instance_generator.generate(
+                num_jobs=instance_generator.max_num_jobs,
+                num_machines=instance_generator.max_num_machines,
+            )
+            graph = graph_initializer(instance_with_max_size)
+
+            self.single_job_shop_graph_env = JobShopEnv(
+                job_shop_graph=graph,
+                feature_observer_configs=feature_observer_configs,
+                reward_function_config=reward_function_config,
+                graph_updater_config=graph_updater_config,
+                ready_operations_filter=ready_operations_filter,
+                render_mode=render_mode,
+                render_config=render_config,
+                use_padding=use_padding,
+            )
+            self.instance_generator = instance_generator
+            self.graph_initializer = graph_initializer
+            self.render_mode = render_mode
+            self.render_config = render_config
+            self.feature_observer_configs = feature_observer_configs
+            self.reward_function_config = reward_function_config
+            self.graph_updater_config = graph_updater_config
+
+            self.action_space = deepcopy(
+                self.single_job_shop_graph_env.action_space
+            )
+            self.observation_space: gym.spaces.Dict = deepcopy(
+                self.single_job_shop_graph_env.observation_space
+            )
+        def reset(
+            self,
+            *,
+            seed: int | None = None,
+            options: dict[str, Any] | None = None,
+        ) -> tuple[ObservationDict, dict[str, Any]]:
+            """Resets the environment and returns the initial observation.
+
+            Args:
+                seed: Random seed for reproducibility.
+                options: Additional options for reset (currently unused).
+
+            Returns:
+                A tuple containing:
+                - ObservationDict: The initial observation of the environment.
+                - dict: An info dictionary containing additional information about
+                  the reset state. This may include details about the generated
+                  instance or initial graph structure.
+            """
+            instance = self.instance_generator.generate()
+            graph = self.graph_initializer(instance)
+            self.single_job_shop_graph_env = JobShopEnv(
+                job_shop_graph=graph,
+                feature_observer_configs=self.feature_observer_configs,
+                reward_function_config=self.reward_function_config,
+                ready_operations_filter=self.ready_operations_filter,
+                render_mode=self.render_mode,
+                render_config=self.render_config,
+                use_padding=self.single_job_shop_graph_env.use_padding,
+            )
+            obs, info = self.single_job_shop_graph_env.reset(
+                seed=seed, options=options
+            )
+            if self.use_padding:
+                obs = self._add_padding_to_observation(obs)
+
+            return obs, info
+    return (
+        Any,
+        JobShopInstance,
+        MultiJobShopEnv,
+        ObservationDict,
+        build_resource_task_graph,
+        deepcopy,
+    )
 
 
 @app.cell
@@ -273,17 +413,15 @@ def _(env):
 @app.cell
 def _(
     BaseFeaturesExtractor,
-    JobShopEnv,
+    GeneralInstanceGenerator,
+    MultiJobShopEnv,
     PPO,
     feature_observer_configs,
-    ft06_graph,
     gym,
     make_vec_env,
     nn,
     torch,
 ):
-
-
     class CustomCNN(BaseFeaturesExtractor):
         def __init__(self, observation_space, features_dim: int = 256):
             super().__init__(observation_space, features_dim)
@@ -333,11 +471,17 @@ def _(
             # Return a (B, self._features_dim) PyTorch tensor, where B is batch dimension.
             return torch.cat(encoded_tensor_list, dim=1)
 
+    ins = GeneralInstanceGenerator(num_jobs=(5, 15), num_machines=(5,10), allow_less_jobs_than_machines=True, machines_per_operation=1)
     vec_env = make_vec_env(
-        JobShopEnv,
+        MultiJobShopEnv,
         n_envs=8,
+        #env_kwargs=dict(
+            #job_shop_graph=ins, feature_observer_configs=feature_observer_configs
+        #)
         env_kwargs=dict(
-            job_shop_graph=ft06_graph, feature_observer_configs=feature_observer_configs
+            instance_generator= ins,
+            feature_observer_configs=feature_observer_configs,
+            use_padding=True
         )
     )
 
@@ -346,28 +490,57 @@ def _(
                          #features_extractor_class=CustomCombinedExtractor
                         )
 
-    model = PPO("MultiInputPolicy", vec_env, verbose=1, policy_kwargs=policy_kwargs, seed=427839)
-    model.learn(total_timesteps=100_000)
-
-    return CustomCNN, CustomCombinedExtractor, model, policy_kwargs, vec_env
-
-
-@app.cell
-def _(model, np, vec_env):
-    _vec_env = model.get_env()
-    _obs = _vec_env.reset()
-    _done = [False]
-    while not np.all(_done):
-        _action, _state = model.predict(_obs, deterministic=True)
-        _obs, _reward, _done, _info = vec_env.step(_action)
-    _vec_env.render_mode = "human"
-    _vec_env.render("human")
-    return
+    model = PPO("MultiInputPolicy", vec_env, verbose=1, policy_kwargs=policy_kwargs, seed=239)
+    model.learn(total_timesteps=20_000)
+    model.save("multi_random_5_15_5_10")
+    return (
+        CustomCNN,
+        CustomCombinedExtractor,
+        ins,
+        model,
+        policy_kwargs,
+        vec_env,
+    )
 
 
 @app.cell
-def _():
-    return
+def _(GeneralInstanceGenerator, deepcopy):
+    class DummyGenerator(GeneralInstanceGenerator):
+        def set_instance(self, instance):
+            self.dummy_instance = instance
+
+        def generate(self, *args, **kwargs):
+            return deepcopy(self.dummy_instance)
+    return (DummyGenerator,)
+
+
+@app.cell
+def _(
+    DummyGenerator,
+    JobShopEnv,
+    MultiJobShopEnv,
+    build_disjunctive_graph,
+    feature_observer_configs,
+    load_benchmark_instance,
+    model,
+):
+    to_do = load_benchmark_instance("ft10")
+    to_do_graph = build_disjunctive_graph(to_do)
+    dummy_ft06 = DummyGenerator()
+    dummy_ft06.set_instance(to_do)
+    _env = MultiJobShopEnv(dummy_ft06,feature_observer_configs)
+    _actual_env = JobShopEnv(to_do_graph,feature_observer_configs)
+    _done = False
+    _obs, _ = _env.reset()
+    _actual_env.reset()
+    while not _done:
+        _action = model.predict(_obs, deterministic=False)[0]
+        _obs, _reward, _done, *_ = _env.step(_action)
+        _actual_env.step(_action)
+
+    _actual_env.render_mode = "human"
+    _actual_env.render()
+    return dummy_ft06, to_do, to_do_graph
 
 
 if __name__ == "__main__":
