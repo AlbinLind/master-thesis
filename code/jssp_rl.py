@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.11.16"
+__generated_with = "0.12.9"
 app = marimo.App(width="medium")
 
 
@@ -143,11 +143,14 @@ def _(Dispatcher, IntEnum, Operation, np):
         func_to_use = max if take_max else min
         return func_to_use(dispatcher.available_operations(), key=lambda op: job_time[op.job_id])
 
+
     def ratio_processing_to_total_work(dispatcher: Dispatcher, take_max: bool = False) -> Operation:
         """Returns the operation with the smallest ratio between total work and processing time of that operation."""
         job_times = dispatcher.instance.job_durations
         func_to_use = max if take_max else min
-        return func_to_use(dispatcher.available_operations(), key=lambda op: op.duration / job_times[op.job_id])
+        return func_to_use(
+            dispatcher.available_operations(), key=lambda op: op.duration / job_times[op.job_id]
+        )
     return (
         DispatchingRule,
         operation_position,
@@ -228,12 +231,11 @@ def _(
             self.action_space = gym.spaces.Discrete(len(DispatchingRule))
             self.feature_observer_configs = feature_observer_configs
 
-
         @override
         def step(self, action: DispatchingRule) -> tuple[dict, float, bool, bool, dict]:
             match action:
-                #case DispatchingRule.RANDOM:
-                    #operation = _random(self.dispatcher)
+                # case DispatchingRule.RANDOM:
+                # operation = _random(self.dispatcher)
                 case DispatchingRule.SHORTEST_PROCESSING_TIME:
                     operation = processing_time(self.dispatcher, take_max=False)
                 case DispatchingRule.LONGEST_PROCESSING_TIME:
@@ -247,9 +249,9 @@ def _(
                 case DispatchingRule.LATEST_OPERATION:
                     operation = operation_position(self.dispatcher, take_max=True)
                 case DispatchingRule.FIRST_IN_FIRST_OUT:
-                    operation = release_time(self.dispatcher, take_max = True)
+                    operation = release_time(self.dispatcher, take_max=True)
                 case DispatchingRule.LAST_IN_FIRST_OUT:
-                    operation = release_time(self.dispatcher, take_max = False)
+                    operation = release_time(self.dispatcher, take_max=False)
                 case DispatchingRule.MOST_TOTAL_WORK:
                     operation = total_work(self.dispatcher, take_max=True)
                 case DispatchingRule.LEAST_TOTAL_WORK:
@@ -284,7 +286,7 @@ def _(
             obs_space["edge_index"] = gym.spaces.Box(
                 low=-1,
                 high=len(self.job_shop_graph.nodes) + 1,
-                shape=(2, self.job_shop_graph.num_edges)
+                shape=(2, self.job_shop_graph.num_edges),
             )
             return obs_space
 
@@ -294,7 +296,8 @@ def _(
             jssp_features.FeatureObserverType.IS_READY, kwargs={"feature_types": [FeatureType.JOBS]}
         ),
         DispatcherObserverConfig(
-            jssp_features.FeatureObserverType.REMAINING_OPERATIONS, kwargs={"feature_types": [FeatureType.JOBS]}
+            jssp_features.FeatureObserverType.REMAINING_OPERATIONS,
+            kwargs={"feature_types": [FeatureType.JOBS]},
         ),
     ]
     env = JobShopEnv(job_shop_graph=ft06_graph, feature_observer_configs=feature_observer_configs)
@@ -328,14 +331,13 @@ def _(
     from job_shop_lib.reinforcement_learning import ObservationDict
     from typing import Any
 
+
     class MultiJobShopEnv(MultiJobShopGraphEnv):
         def __init__(
             self,
             instance_generator: InstanceGenerator,
             feature_observer_configs: Sequence[FeatureObserverConfig],
-            graph_initializer: Callable[
-                [JobShopInstance], JobShopGraph
-            ] = build_resource_task_graph,
+            graph_initializer: Callable[[JobShopInstance], JobShopGraph] = build_resource_task_graph,
             graph_updater_config: DispatcherObserverConfig[
                 type[GraphUpdater]
             ] = DispatcherObserverConfig(class_type=ResidualGraphUpdater),
@@ -346,7 +348,7 @@ def _(
                 type[RewardObserver]
             ] = DispatcherObserverConfig(class_type=MakespanReward),
             render_mode: str | None = None,
-            render_config: RenderConfig|None = None,
+            render_config: RenderConfig | None = None,
             use_padding: bool = True,
         ) -> None:
             super().__init__(
@@ -358,7 +360,7 @@ def _(
                 reward_function_config=reward_function_config,
                 render_mode=render_mode,
                 render_config=render_config,
-                use_padding=use_padding
+                use_padding=use_padding,
             )
 
             # Create an instance with the maximum size
@@ -386,12 +388,11 @@ def _(
             self.reward_function_config = reward_function_config
             self.graph_updater_config = graph_updater_config
 
-            self.action_space = deepcopy(
-                self.single_job_shop_graph_env.action_space
-            )
+            self.action_space = deepcopy(self.single_job_shop_graph_env.action_space)
             self.observation_space: gym.spaces.Dict = deepcopy(
                 self.single_job_shop_graph_env.observation_space
             )
+
         def reset(
             self,
             *,
@@ -422,9 +423,7 @@ def _(
                 render_config=self.render_config,
                 use_padding=self.single_job_shop_graph_env.use_padding,
             )
-            obs, info = self.single_job_shop_graph_env.reset(
-                seed=seed, options=options
-            )
+            obs, info = self.single_job_shop_graph_env.reset(seed=seed, options=options)
             if self.use_padding:
                 obs = self._add_padding_to_observation(obs)
 
@@ -443,7 +442,9 @@ def _(
 def _(env):
     _done = False
     _obs, _ = env.reset()
-    #while not _done:
+    print(env.observation_space)
+    print(_)
+    # while not _done:
     for i in range(36):
         _action = env.action_space.sample()
         _obs, _reward, _done, *_ = env.step(_action)
@@ -465,85 +466,75 @@ def _(
     nn,
     torch,
 ):
-    class CustomCNN(BaseFeaturesExtractor):
-        def __init__(self, observation_space, features_dim: int = 256):
-            super().__init__(observation_space, features_dim)
-            n_input_channels = observation_space.shape[0]
-            self.cnn = nn.Sequential(
-                nn.Conv2d(n_input_channels, 16, kernel_size=1), nn.ReLU(), nn.Flatten()
-            )
+    from torch_geometric.nn import GATConv
 
-            with torch.no_grad():
-                n_flatten = self.cnn(torch.as_tensor(observation_space.sample()[None]).float()).shape[1]
-            self.linear = nn.Sequential(nn.Linear(n_flatten, features_dim), nn.ReLU())
 
-        def forward(self, x):
-            return self.linear(self.cnn(x))
-
-    class CustomCombinedExtractor(BaseFeaturesExtractor):
+    class JSSPFeatureExtractor(BaseFeaturesExtractor):
         def __init__(self, observation_space: gym.spaces.Dict):
+            # We do not know features-dim here before going over all the items,
+            # so put something dummy for now. PyTorch requires calling
+            # nn.Module.__init__ before adding modules
             super().__init__(observation_space, features_dim=1)
 
+            print(observation_space)
             extractors = {}
+
             total_concat_size = 0
             # We need to know size of the output of this extractor,
             # so go over all the spaces and compute output feature sizes
             for key, subspace in observation_space.spaces.items():
-                if key == "edge_index":
-                    n_input_channels = subspace.shape[0]
+                if key == "jobs":
                     extractors[key] = nn.Sequential(
-                        nn.Conv2d(n_input_channels, 16, kernel_size=1), nn.ReLU(), nn.Flatten()
+                        nn.Flatten(), nn.Linear(subspace.shape[0] * subspace.shape[1], 8), nn.ReLU()
                     )
-                    total_concat_size += 16 * n_input_channels
+                    total_concat_size += 8
                 elif key == "removed_nodes":
-                    # Run through a simple MLP
-                    extractors[key] = nn.Linear(subspace.shape[0], 16)
-                    total_concat_size += 16
+                    extractors[key] = nn.Sequential(nn.Linear(subspace.shape[0], 32), nn.ReLU())
+                elif key == "edge_index":
+                    pass
 
             self.extractors = nn.ModuleDict(extractors)
 
             # Update the features dim manually
             self._features_dim = total_concat_size
 
-        def forward(self, observations) -> torch.Tensor:
+        def forward(self, observations: dict) -> torch.Tensor:
             encoded_tensor_list = []
 
             # self.extractors contain nn.Modules that do all the processing.
+
             for key, extractor in self.extractors.items():
+                print(f"{key=},{observations[key].shape=}")
+                print(extractor)
                 encoded_tensor_list.append(extractor(observations[key]))
+
             # Return a (B, self._features_dim) PyTorch tensor, where B is batch dimension.
+            print(torch.cat(encoded_tensor_list, dim=1).shape)
             return torch.cat(encoded_tensor_list, dim=1)
 
-    ins = GeneralInstanceGenerator(num_jobs=(5, 15), num_machines=(5,15), allow_less_jobs_than_machines=True, machines_per_operation=1)
+
+    ins = GeneralInstanceGenerator(
+        num_jobs=(5, 15),
+        num_machines=(5, 15),
+        allow_less_jobs_than_machines=True,
+        machines_per_operation=1,
+    )
     vec_env = make_vec_env(
         MultiJobShopEnv,
         n_envs=8,
-        #env_kwargs=dict(
-            #job_shop_graph=ins, feature_observer_configs=feature_observer_configs
-        #)
         env_kwargs=dict(
-            instance_generator= ins,
-            feature_observer_configs=feature_observer_configs,
-            use_padding=True
-        )
+            instance_generator=ins, feature_observer_configs=feature_observer_configs, use_padding=True
+        ),
     )
 
-    policy_kwargs = dict(normalize_images=False, 
-                         #features_extractor_class=CustomCNN
-                         #features_extractor_class=CustomCombinedExtractor
-                        )
-
-    model = PPO("MultiInputPolicy", vec_env, verbose=1, policy_kwargs=policy_kwargs, seed=987439)
-    model.learn(total_timesteps=2_000_000)
-    model.save("multi_random_5_15_5_15")
-    return (
-        CustomCNN,
-        CustomCombinedExtractor,
-        ins,
-        model,
-        policy_kwargs,
-        vec_env,
+    policy_kwargs = dict(
+        normalize_images=False, features_extractor_class=JSSPFeatureExtractor, net_arch=[40, 32]
     )
+
+    model = PPO("MultiInputPolicy", vec_env, verbose=1, policy_kwargs=policy_kwargs, seed=7823)
+    # model.learn(total_timesteps=200_000)
+    # model.save("multi_random_5_15_5_15")
+    return GATConv, JSSPFeatureExtractor, ins, model, policy_kwargs, vec_env
 
 
 @app.cell
@@ -558,6 +549,39 @@ def _(GeneralInstanceGenerator, deepcopy):
 
 
 @app.cell
+def _(ins, load_benchmark_instance):
+    def dummy_generate(num_jobs=None, num_machines=None):
+        if num_jobs is not None and num_machines is not None:
+            return ins.generate(num_jobs=num_jobs, num_machines=num_machines)
+        return load_benchmark_instance("la05")
+    return (dummy_generate,)
+
+
+@app.cell
+def _(
+    MultiJobShopEnv,
+    deepcopy,
+    dummy_generate,
+    feature_observer_configs,
+    ins,
+    make_vec_env,
+    model,
+):
+    # Finetune
+    fine_tune_model = model.load("multi_random_5_15_5_15")
+    _ins = deepcopy(ins)
+    _ins.generate = dummy_generate
+    _vec_env = make_vec_env(
+        MultiJobShopEnv,
+        n_envs=8,
+        env_kwargs=dict(instance_generator=_ins, feature_observer_configs=feature_observer_configs),
+    )
+    # fine_tune_model.set_env(_vec_env)
+    # fine_tune_model.learn(100_000)
+    return (fine_tune_model,)
+
+
+@app.cell
 def _(
     DispatchingRule,
     DummyGenerator,
@@ -565,31 +589,35 @@ def _(
     MultiJobShopEnv,
     build_disjunctive_graph,
     feature_observer_configs,
+    fine_tune_model,
     ins,
     load_benchmark_instance,
-    model,
     plt,
 ):
     from collections import Counter
+
     to_do = load_benchmark_instance("la10")
     to_do_graph = build_disjunctive_graph(to_do)
     dummy_ft06 = DummyGenerator()
     dummy_ft06.set_instance(to_do)
-    _env = MultiJobShopEnv(ins,feature_observer_configs)
+    _env = MultiJobShopEnv(ins, feature_observer_configs)
     _env.instance_generator = dummy_ft06
-    _actual_env = JobShopEnv(to_do_graph,feature_observer_configs)
+    _actual_env = JobShopEnv(to_do_graph, feature_observer_configs)
     _done = False
     _obs, _ = _env.reset()
     _actual_env.reset()
     _taken_actions = []
     while not _done:
-        _action = model.predict(_obs, deterministic=True)[0]
+        #_new_obs, _ = fine_tune_model.policy.obs_to_tensor(_obs)
+        #prob = fine_tune_model.policy.get_distribution(_new_obs)
+        #print(prob.distribution.logits[0]/prob.distribution.logits[0].sum()) 
+        _action = fine_tune_model.predict(_obs, deterministic=False)[0]
         _taken_actions.append(int(_action))
         _obs, _reward, _done, *_ = _env.step(_action)
         _actual_env.step(_action)
 
     _action_dist = Counter(_taken_actions)
-    plt.figure(figsize=(16,7))
+    plt.figure(figsize=(16, 7))
     plt.xticks(fontsize=8, rotation=45, rotation_mode="anchor", ha="right")
     for key in range(len(DispatchingRule)):
         plt.bar(DispatchingRule(key).name, _action_dist[key])

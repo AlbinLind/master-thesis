@@ -704,6 +704,7 @@ dependencies = [
     { name = "ray", extra = ["rllib"] },
     { name = "ruff" },
     { name = "stable-baselines3", extra = ["extra"] },
+    { name = "tensorboard" },
     { name = "torch" },
 ]
 
@@ -715,6 +716,7 @@ requires-dist = [
     { name = "ray", extras = ["rllib"], specifier = ">=2.44.1" },
     { name = "ruff", specifier = ">=0.9.9" },
     { name = "stable-baselines3", extras = ["extra"], specifier = ">=2.6.0" },
+    { name = "tensorboard", specifier = ">=2.19.0" },
     { name = "torch", specifier = ">=2.6.0", index = "https://download.pytorch.org/whl/cu118" },
 ]
 

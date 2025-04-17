@@ -11,6 +11,7 @@ dependencies = [
     "ray[rllib]>=2.44.1",
     "ruff>=0.9.9",
     "stable-baselines3[extra]>=2.6.0",
+    "tensorboard>=2.19.0",
     "torch>=2.6.0",
 ]
 
