@@ -3,6 +3,27 @@ This is a weekly summary of what I have done, ideas I've had and other things I
 want to remember. It's a place to reflect on the week and to look forward to the
 following week.
 
+## Week 2 - 2025-04-07
+This week got a little disturbed by family visiting. However, I started to code
+the environment for the reinforcement learning algorithm. Furthermore, I decided
+on the dispatching rules to use. I found it quite hard to find good dispatching
+rules that soley focus on makespan, however I believe I have found good ones
+now. Lastly, I also tried and found a way of simulating the schedules that are
+generated. The idea is quite simple, I will randomly modify the processing times
+within some range. Then I will use one of the measures from the literature,
+right now I used a CDF inspired metric, that is quite nice. The next week I will
+try and make a start on the basic deep RL methods, after which I will train one
+to completion and use to generate the data for the machine learning model to
+predict the robustness score (likely the CDF inspired metric).
+
+I did have a slight change of mind in the way that I am going to do things. The
+idea remains the same, but the only difference is that the machine learning
+model will not be part of the policy improvement, but rather part of the reward
+function. This way is more appropiate since it otherwise becomes impossible for
+the RL algorithm to know what a robust schedule is. However, and this is what I
+hope is cruical, we can start with the paramaters from the normal and use them
+to have a good baseline of how to find _tight_ schedules.
+
 ## Week 1 - 2025-03-31
 This week I've focused on reviving my knowledge of the JSSP. I decided to start
 working on the literature review and something of a start for the introduction.
