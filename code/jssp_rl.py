@@ -87,6 +87,12 @@ def _(Dispatcher, IntEnum, Operation, np):
         LEAST_WORK_IN_QUEUE = 3
         EARLIEST_OPERATION = 4
         LATEST_OPERATION = 5
+        FIRST_IN_FIRST_OUT = 6
+        LAST_IN_FIRST_OUT = 7
+        MOST_TOTAL_WORK = 8
+        LEAST_TOTAL_WORK = 9
+        SMALLEST_PROCESSING_TO_TOTAL_RATIO = 10
+        GREATEST_PROCESSING_TO_TOTAL_RATIO = 11
         # RANDOM = 5
 
 
@@ -120,11 +126,36 @@ def _(Dispatcher, IntEnum, Operation, np):
         """Return the operation that is earliest in the job order. Ties are broken arbitrarly."""
         func_to_use = max if take_max else min
         return func_to_use(dispatcher.available_operations(), key=lambda op: op.position_in_job)
+
+
+    def release_time(dispatcher: Dispatcher, take_max: bool = False) -> Operation:
+        """Return the next operation based on the previously finished one."""
+        func_to_use = max if take_max else min
+        return func_to_use(
+            dispatcher.available_operations(),
+            key=lambda op: dispatcher.job_next_available_time[op.job_id],
+        )
+
+
+    def total_work(dispatcher: Dispatcher, take_max: bool = False) -> Operation:
+        """Returns the operation whose job has the least or most work in total."""
+        job_time = dispatcher.instance.job_durations
+        func_to_use = max if take_max else min
+        return func_to_use(dispatcher.available_operations(), key=lambda op: job_time[op.job_id])
+
+    def ratio_processing_to_total_work(dispatcher: Dispatcher, take_max: bool = False) -> Operation:
+        """Returns the operation with the smallest ratio between total work and processing time of that operation."""
+        job_times = dispatcher.instance.job_durations
+        func_to_use = max if take_max else min
+        return func_to_use(dispatcher.available_operations(), key=lambda op: op.duration / job_times[op.job_id])
     return (
         DispatchingRule,
         operation_position,
         processing_time,
         random,
+        ratio_processing_to_total_work,
+        release_time,
+        total_work,
         work_in_queue,
     )
 
@@ -156,6 +187,9 @@ def _(
     operation_position,
     override,
     processing_time,
+    ratio_processing_to_total_work,
+    release_time,
+    total_work,
     work_in_queue,
 ):
     ft06 = load_benchmark_instance("ft06")
@@ -212,6 +246,18 @@ def _(
                     operation = operation_position(self.dispatcher, take_max=False)
                 case DispatchingRule.LATEST_OPERATION:
                     operation = operation_position(self.dispatcher, take_max=True)
+                case DispatchingRule.FIRST_IN_FIRST_OUT:
+                    operation = release_time(self.dispatcher, take_max = True)
+                case DispatchingRule.LAST_IN_FIRST_OUT:
+                    operation = release_time(self.dispatcher, take_max = False)
+                case DispatchingRule.MOST_TOTAL_WORK:
+                    operation = total_work(self.dispatcher, take_max=True)
+                case DispatchingRule.LEAST_TOTAL_WORK:
+                    operation = total_work(self.dispatcher, take_max=False)
+                case DispatchingRule.SMALLEST_PROCESSING_TO_TOTAL_RATIO:
+                    operation = ratio_processing_to_total_work(self.dispatcher, take_max=False)
+                case DispatchingRule.GREATEST_PROCESSING_TO_TOTAL_RATIO:
+                    operation = ratio_processing_to_total_work(self.dispatcher, take_max=True)
                 case _:
                     msg = f"Invalid action {action}"
                     raise ValueError(msg)
@@ -397,12 +443,9 @@ def _(
 def _(env):
     _done = False
     _obs, _ = env.reset()
-    print(_)
     #while not _done:
     for i in range(36):
-        _action = 4
-        if i == 15:
-            print(_obs)
+        _action = env.action_space.sample()
         _obs, _reward, _done, *_ = env.step(_action)
 
     env.render_mode = "human"
@@ -471,7 +514,7 @@ def _(
             # Return a (B, self._features_dim) PyTorch tensor, where B is batch dimension.
             return torch.cat(encoded_tensor_list, dim=1)
 
-    ins = GeneralInstanceGenerator(num_jobs=(5, 15), num_machines=(5,10), allow_less_jobs_than_machines=True, machines_per_operation=1)
+    ins = GeneralInstanceGenerator(num_jobs=(5, 15), num_machines=(5,15), allow_less_jobs_than_machines=True, machines_per_operation=1)
     vec_env = make_vec_env(
         MultiJobShopEnv,
         n_envs=8,
@@ -490,9 +533,9 @@ def _(
                          #features_extractor_class=CustomCombinedExtractor
                         )
 
-    model = PPO("MultiInputPolicy", vec_env, verbose=1, policy_kwargs=policy_kwargs, seed=239)
-    model.learn(total_timesteps=20_000)
-    model.save("multi_random_5_15_5_10")
+    model = PPO("MultiInputPolicy", vec_env, verbose=1, policy_kwargs=policy_kwargs, seed=987439)
+    model.learn(total_timesteps=2_000_000)
+    model.save("multi_random_5_15_5_15")
     return (
         CustomCNN,
         CustomCombinedExtractor,
@@ -516,31 +559,44 @@ def _(GeneralInstanceGenerator, deepcopy):
 
 @app.cell
 def _(
+    DispatchingRule,
     DummyGenerator,
     JobShopEnv,
     MultiJobShopEnv,
     build_disjunctive_graph,
     feature_observer_configs,
+    ins,
     load_benchmark_instance,
     model,
+    plt,
 ):
-    to_do = load_benchmark_instance("ft10")
+    from collections import Counter
+    to_do = load_benchmark_instance("la10")
     to_do_graph = build_disjunctive_graph(to_do)
     dummy_ft06 = DummyGenerator()
     dummy_ft06.set_instance(to_do)
-    _env = MultiJobShopEnv(dummy_ft06,feature_observer_configs)
+    _env = MultiJobShopEnv(ins,feature_observer_configs)
+    _env.instance_generator = dummy_ft06
     _actual_env = JobShopEnv(to_do_graph,feature_observer_configs)
     _done = False
     _obs, _ = _env.reset()
     _actual_env.reset()
+    _taken_actions = []
     while not _done:
-        _action = model.predict(_obs, deterministic=False)[0]
+        _action = model.predict(_obs, deterministic=True)[0]
+        _taken_actions.append(int(_action))
         _obs, _reward, _done, *_ = _env.step(_action)
         _actual_env.step(_action)
 
+    _action_dist = Counter(_taken_actions)
+    plt.figure(figsize=(16,7))
+    plt.xticks(fontsize=8, rotation=45, rotation_mode="anchor", ha="right")
+    for key in range(len(DispatchingRule)):
+        plt.bar(DispatchingRule(key).name, _action_dist[key])
+
     _actual_env.render_mode = "human"
     _actual_env.render()
-    return dummy_ft06, to_do, to_do_graph
+    return Counter, dummy_ft06, key, to_do, to_do_graph
 
 
 if __name__ == "__main__":
