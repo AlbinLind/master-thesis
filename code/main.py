@@ -1,18 +1,19 @@
-from ast import Dict
 from copy import deepcopy
 from enum import IntEnum
 from typing import Any, Callable, Sequence, override
-from torch_geometric.data import Batch, Data
 
 import gymnasium as gym
+from job_shop_lib.benchmarking import load_benchmark_instance
 import job_shop_lib.dispatching.feature_observers as jssp_features
-import matplotlib.pyplot as plt
 import numpy as np
+import optuna
+from optuna.pruners import MedianPruner
+from optuna.samplers import TPESampler
+from stable_baselines3.common.callbacks import EvalCallback
 import torch
 import torch.nn as nn
 import torch_geometric.nn as gnn
 from job_shop_lib import JobShopInstance, Operation
-from job_shop_lib.benchmarking import load_benchmark_instance
 from job_shop_lib.dispatching import (
     Dispatcher,
     DispatcherObserverConfig,
@@ -27,7 +28,6 @@ from job_shop_lib.dispatching.feature_observers import (
 from job_shop_lib.generation import GeneralInstanceGenerator, InstanceGenerator
 from job_shop_lib.graphs import (
     JobShopGraph,
-    build_disjunctive_graph,
     build_resource_task_graph,
 )
 from job_shop_lib.graphs.graph_updaters import GraphUpdater, ResidualGraphUpdater
@@ -40,11 +40,12 @@ from job_shop_lib.reinforcement_learning import (
     SingleJobShopGraphEnv,
 )
 from stable_baselines3 import PPO
+from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.env_util import make_vec_env
 from stable_baselines3.common.torch_layers import (
     BaseFeaturesExtractor,
-    CombinedExtractor,
 )
+from torch_geometric.data import Batch, Data
 
 
 class DispatchingRule(IntEnum):
@@ -326,84 +327,170 @@ class MultiJobShopEnv(MultiJobShopGraphEnv):
         return obs, info
 
 
-class JSSPFeatureExtractor(BaseFeaturesExtractor):
-    def __init__(self, observation_space: gym.spaces.Dict):
-        # We do not know features-dim here before going over all the items,
-        # so put something dummy for now. PyTorch requires calling
-        # nn.Module.__init__ before adding modules
-        super().__init__(observation_space, features_dim=1)
+def get_feature_extractor(
+    hidden_channels_gin: int,
+    num_layers_gin: int,
+    dropout_gin: float,
+    gnn_pooling: str,
+    num_layers_jobs_mlp: int,
+    num_features_jobs_mlp: int,
+):
+    class JSSPFeatureExtractor(BaseFeaturesExtractor):
+        def __init__(self, observation_space: gym.spaces.Dict):
+            # We do not know features-dim here before going over all the items,
+            # so put something dummy for now. PyTorch requires calling
+            # nn.Module.__init__ before adding modules
+            super().__init__(observation_space, features_dim=1)
 
-        print(observation_space)
-        extractors = {}
+            print(observation_space)
+            extractors = {}
 
-        total_concat_size = 0
-        # We need to know size of the output of this extractor,
-        # so go over all the spaces and compute output feature sizes
+            total_concat_size = 0
+            # We need to know size of the output of this extractor,
+            # so go over all the spaces and compute output feature sizes
 
-        for key, subspace in observation_space.spaces.items():
-            if key == "jobs":
-                extractors[key] = nn.Sequential(
-                    nn.Flatten(),
-                    nn.Linear(subspace.shape[0] * subspace.shape[1], 8),
-                    nn.ReLU(),
-                )
-                total_concat_size += 8
-            elif key == "removed_nodes":
-                extractors[key] = gnn.Sequential(
-                    "x, edge_index",
-                    [
-                        (gnn.GCNConv(1, 32), "x, edge_index -> x"),
-                        nn.ReLU(inplace=True),
-                        (gnn.GCNConv(32, 32), "x, edge_index -> x"),
-                        nn.ReLU(inplace=True),
-                        gnn.Linear(32, 1),
-                        # global_mean_pool(x, batch),
-                    ],
-                )
-
-                total_concat_size += 1
-            # elif key == "edge_index":
-            #     extractors[key] = nn.Sequential(
-            #
-            #     )
-
-        self.extractors = nn.ModuleDict(extractors)
-
-        # Update the features dim manually
-        self._features_dim = total_concat_size
-
-    def forward(self, observations: dict) -> torch.Tensor:
-        encoded_tensor_list = []
-
-        # self.extractors contain nn.Modules that do all the processing.
-
-        for key, extractor in self.extractors.items():
-            if key == "removed_nodes":
-                edge_index: torch.Tensor = observations["edge_index"].to(torch.long)
-                data_list = list()
-                for i in range(edge_index.shape[0]):
-                    edge_index_i = edge_index[i]
-                    edge_index_i = edge_index_i.relu()
-                    x = observations[key][i].reshape(-1, 1)
-                    data_list.append(
-                        Data(
-                            x=x,
-                            edge_index=edge_index_i,
+            for key, subspace in observation_space.spaces.items():
+                if key == "jobs":
+                    flattened_size = subspace.shape[0] * subspace.shape[1]
+                    layers = [
+                        nn.Linear(flattened_size, num_features_jobs_mlp),
+                        nn.ReLU(),
+                    ]
+                    for _ in range(num_layers_jobs_mlp - 1):
+                        layers.append(
+                            nn.Linear(num_features_jobs_mlp, num_features_jobs_mlp)
                         )
+                        layers.append(nn.ReLU())
+
+                    extractors[key] = nn.Sequential(nn.Flatten(), *layers)
+                    total_concat_size += num_features_jobs_mlp
+                elif key == "removed_nodes":
+                    extractors[key] = gnn.GIN(
+                        in_channels=1,
+                        hidden_channels=hidden_channels_gin,
+                        num_layers=num_layers_gin,
+                        dropout=dropout_gin,
                     )
 
-                data = Batch.from_data_list(data_list)
-                res = extractor.forward(data.x, data.edge_index)
-                res = gnn.global_mean_pool(res, data.batch)
-                encoded_tensor_list.append(res)
-            else:
-                encoded_tensor_list.append(extractor(observations[key]))
+                    total_concat_size += hidden_channels_gin
+                # elif key == "edge_index":
+                #     extractors[key] = nn.Sequential(
+                #
+                #     )
 
-        # Return a (B, self._features_dim) PyTorch tensor, where B is batch dimension.
-        return torch.cat(encoded_tensor_list, dim=1)
+            self.extractors = nn.ModuleDict(extractors)
+
+            # Update the features dim manually
+            self._features_dim = total_concat_size
+
+        def forward(self, observations: dict) -> torch.Tensor:
+            encoded_tensor_list = []
+
+            # self.extractors contain nn.Modules that do all the processing.
+
+            for key, extractor in self.extractors.items():
+                if key == "removed_nodes":
+                    edge_index: torch.Tensor = observations["edge_index"].to(torch.long)
+                    data_list = list()
+                    for i in range(edge_index.shape[0]):
+                        edge_index_i = edge_index[i]
+                        edge_index_i = edge_index_i.relu()
+                        x = observations[key][i].reshape(-1, 1)
+                        data_list.append(
+                            Data(
+                                x=x,
+                                edge_index=edge_index_i,
+                            )
+                        )
+
+                    data = Batch.from_data_list(data_list)
+                    res = extractor.forward(data.x, data.edge_index)
+
+                    if gnn_pooling == "mean":
+                        res = gnn.global_mean_pool(res, data.batch)
+                    elif gnn_pooling == "max":
+                        res = gnn.global_max_pool(res, data.batch)
+                    elif gnn_pooling == "add":
+                        res = gnn.global_add_pool(res, data.batch)
+                    else:
+                        raise ValueError(f"Unknown pooling method: {gnn_pooling}")
+                    encoded_tensor_list.append(res)
+                else:
+                    encoded_tensor_list.append(extractor(observations[key]))
+
+            # Return a (B, self._features_dim) PyTorch tensor, where B is batch dimension.
+            return torch.cat(encoded_tensor_list, dim=1)
+
+    return JSSPFeatureExtractor
 
 
-if __name__ == "__main__":
+class TrialEvalCallback(EvalCallback):
+    def __init__(
+        self,
+        eval_env: gym.Env,
+        callback_on_new_best: Any = None,
+        callback_after_eval: Any = None,
+        n_eval_episodes: int = 5,
+        eval_freq: int = 10000,
+        log_path: str | None = None,
+        best_model_save_path: str | None = None,
+        deterministic: bool = True,
+        render: bool = False,
+        verbose: int = 1,
+        warn: bool = True,
+        trial: optuna.Trial | None = None,
+    ):
+        super().__init__(
+            eval_env,
+            callback_on_new_best,
+            callback_after_eval,
+            n_eval_episodes,
+            eval_freq,
+            log_path,
+            best_model_save_path,
+            deterministic,
+            render,
+            verbose,
+            warn,
+        )
+        if trial is None:
+            raise ValueError("Trial cannot be None")
+        self.trial = trial
+        self.eval_idx = 0
+        self.is_pruned = False
+
+    def _on_step(self) -> bool:
+        if self.eval_freq > 0 and self.n_calls % self.eval_freq == 0:
+            super()._on_step()
+            self.eval_idx += 1
+            self.trial.report(self.last_mean_reward, self.eval_idx)
+            if self.trial.should_prune():
+                self.is_pruned = True
+                return False
+        return True
+
+
+def get_dummy_generator(
+    ins: InstanceGenerator, benchmark: str = "ft06"
+) -> Callable[[int | None, int | None], JobShopInstance]:
+    def dummy_generate(num_jobs=None, num_machines=None):
+        if num_jobs is not None and num_machines is not None:
+            return ins.generate(num_jobs=num_jobs, num_machines=num_machines)
+        return load_benchmark_instance(benchmark)
+
+    return dummy_generate
+
+
+def objective_function(trial: optuna.Trial) -> float:
+    hidden_channels_gin = trial.suggest_int("hidden_channels_gin", 8, 64)
+    num_layers_gin = trial.suggest_int("num_layers_gin", 1, 5)
+    dropout_gin = trial.suggest_float("dropout_gin", 0.0, 0.5)
+    gnn_pooling = trial.suggest_categorical("gnn_pooling", ["mean", "max", "add"])
+    num_layers_jobs_mlp = trial.suggest_int("num_layers_jobs_mlp", 1, 5)
+    num_features_jobs_mlp = trial.suggest_int("num_features_jobs_mlp", 8, 64)
+
+    clip_range = trial.suggest_float("clip_range", 0.1, 0.3)
+
     feature_observer_configs = [
         DispatcherObserverConfig(
             jssp_features.FeatureObserverType.IS_READY,
@@ -430,19 +517,146 @@ if __name__ == "__main__":
         ),
     )
 
-    policy_kwargs = dict(
-        normalize_images=False,
-        features_extractor_class=JSSPFeatureExtractor,
+    FeatureExtractor = get_feature_extractor(
+        hidden_channels_gin=hidden_channels_gin,
+        num_layers_gin=num_layers_gin,
+        dropout_gin=dropout_gin,
+        gnn_pooling=gnn_pooling,
+        num_layers_jobs_mlp=num_layers_jobs_mlp,
+        num_features_jobs_mlp=num_features_jobs_mlp,
     )
 
+    policy_kwargs = dict(
+        normalize_images=False,
+        features_extractor_class=FeatureExtractor,
+    )
     model = PPO(
         "MultiInputPolicy",
         vec_env,
-        verbose=1,
+        verbose=0,
         policy_kwargs=policy_kwargs,
-        seed=7823,
         gamma=1.0,
-        tensorboard_log="tensorboard_logs",
+        clip_range=clip_range,
     )
-    model.learn(total_timesteps=500_000, progress_bar=True)
-    model.save("multi_random_5_15_5_15")
+    eval_ins = deepcopy(ins)
+    eval_ins.generate = get_dummy_generator(ins, benchmark="la16")  # type: ignore
+    eval_env = Monitor(
+        MultiJobShopEnv(
+            instance_generator=eval_ins,
+            feature_observer_configs=feature_observer_configs,
+        )
+    )
+    eval_callback = TrialEvalCallback(
+        eval_env=eval_env,
+        trial=trial,
+        n_eval_episodes=5,
+        eval_freq=20_000,
+        deterministic=True,
+    )
+
+    nan_encountered = False
+    try:
+        model.learn(
+            total_timesteps=100_000,
+            callback=eval_callback,
+        )
+    except AssertionError as e:
+        print(f"Trial {trial.number} failed: {e}")
+        nan_encountered = True
+    finally:
+        model.env.close()
+        eval_env.close()
+
+    if nan_encountered:
+        return float("nan")
+
+    if eval_callback.is_pruned:
+        raise optuna.TrialPruned()
+
+    return eval_callback.last_mean_reward
+
+
+if __name__ == "__main__":
+    torch.set_num_threads(1)
+
+    sampler = TPESampler()
+    pruner = MedianPruner()
+
+    study = optuna.create_study(
+        sampler=sampler,
+        pruner=pruner,
+        direction="maximize",
+        study_name="gnn_jssp",
+        storage="sqlite:///db.sqlite3",
+    )
+    try:
+        study.optimize(
+            objective_function,
+            n_trials=100,
+            timeout=600,
+            show_progress_bar=True,
+            n_jobs=7,
+        )
+    except KeyboardInterrupt:
+        print("Optimization interrupted. Exiting...")
+
+    print("Number of finished trials:", len(study.trials))
+    print("Best trial:")
+    best_trial = study.best_trial
+    print("  Value: ", best_trial.value)
+    print("  Params: ")
+    for key, value in best_trial.params.items():
+        print(f"    {key}: {value}")
+    print("  User attrs: ")
+    for key, value in best_trial.user_attrs.items():
+        print(f"    {key}: {value}")
+
+    # feature_observer_configs = [
+    #     DispatcherObserverConfig(
+    #         jssp_features.FeatureObserverType.IS_READY,
+    #         kwargs={"feature_types": [FeatureType.JOBS]},
+    #     ),
+    #     DispatcherObserverConfig(
+    #         jssp_features.FeatureObserverType.REMAINING_OPERATIONS,
+    #         kwargs={"feature_types": [FeatureType.JOBS]},
+    #     ),
+    # ]
+    # ins = GeneralInstanceGenerator(
+    #     num_jobs=(5, 15),
+    #     num_machines=(5, 15),
+    #     allow_less_jobs_than_machines=True,
+    #     machines_per_operation=1,
+    # )
+    # vec_env = make_vec_env(
+    #     MultiJobShopEnv,
+    #     n_envs=8,
+    #     env_kwargs=dict(
+    #         instance_generator=ins,
+    #         feature_observer_configs=feature_observer_configs,
+    #         use_padding=True,
+    #     ),
+    # )
+    #
+    # policy_kwargs = dict(
+    #     normalize_images=False,
+    #     features_extractor_class=get_feature_extractor(
+    #         hidden_channels_gin=8,
+    #         num_layers_gin=8,
+    #         dropout_gin=0.25,
+    #         gnn_pooling="add",
+    #         num_layers_jobs_mlp=1,
+    #         num_features_jobs_mlp=8,
+    #     ),
+    # )
+    #
+    # model = PPO(
+    #     "MultiInputPolicy",
+    #     vec_env,
+    #     verbose=1,
+    #     policy_kwargs=policy_kwargs,
+    #     seed=7823,
+    #     gamma=1.0,
+    #     tensorboard_log="tensorboard_logs",
+    # )
+    # model.learn(total_timesteps=500_000, progress_bar=True)
+    # model.save("multi_random_5_15_5_15")

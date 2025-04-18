@@ -29,9 +29,10 @@ def _():
         FeatureType,
         FeatureObserver,
         FeatureObserverConfig,
+        CompositeFeatureObserver,
     )
     import job_shop_lib.dispatching.feature_observers as jssp_features
-    from job_shop_lib import Operation
+    from job_shop_lib import Operation, ScheduledOperation
     from enum import IntEnum
     import matplotlib.pyplot as plt
     from stable_baselines3 import PPO
@@ -40,31 +41,54 @@ def _():
     import torch.nn as nn
     import torch
     import numpy as np
+    from copy import deepcopy
+    from job_shop_lib.graphs import build_resource_task_graph
+    from job_shop_lib import JobShopInstance
+    from job_shop_lib.reinforcement_learning import ObservationDict
+    from job_shop_lib.visualization.gantt import GanttChartCreator
+    from typing import Any
+    import optuna
+    from stable_baselines3.common.callbacks import EvalCallback
+    from stable_baselines3.common.monitor import Monitor
+    from optuna.pruners import MedianPruner
+    from optuna.samplers import TPESampler
     return (
+        Any,
         BaseFeaturesExtractor,
         Callable,
         CombinedExtractor,
+        CompositeFeatureObserver,
         Dispatcher,
         DispatcherObserverConfig,
+        EvalCallback,
         FeatureObserver,
         FeatureObserverConfig,
         FeatureObserverType,
         FeatureType,
+        GanttChartCreator,
         GeneralInstanceGenerator,
         GraphUpdater,
         InstanceGenerator,
         IntEnum,
         JobShopGraph,
+        JobShopInstance,
         MakespanReward,
+        MedianPruner,
+        Monitor,
         MultiJobShopGraphEnv,
+        ObservationDict,
         Operation,
         PPO,
         RenderConfig,
         ResidualGraphUpdater,
         RewardObserver,
+        ScheduledOperation,
         Sequence,
         SingleJobShopGraphEnv,
+        TPESampler,
         build_disjunctive_graph,
+        build_resource_task_graph,
+        deepcopy,
         filter_dominated_operations,
         gym,
         jssp_features,
@@ -72,6 +96,7 @@ def _():
         make_vec_env,
         nn,
         np,
+        optuna,
         override,
         plt,
         torch,
@@ -165,30 +190,27 @@ def _(Dispatcher, IntEnum, Operation, np):
 
 @app.cell
 def _(
-    Callable,
+    Any,
+    CompositeFeatureObserver,
     Dispatcher,
     DispatcherObserverConfig,
     DispatchingRule,
     FeatureObserver,
-    FeatureObserverConfig,
     FeatureObserverType,
     FeatureType,
-    GraphUpdater,
-    JobShopGraph,
+    GanttChartCreator,
+    GeneralInstanceGenerator,
+    InstanceGenerator,
+    JobShopInstance,
     MakespanReward,
     Operation,
-    RenderConfig,
-    ResidualGraphUpdater,
-    RewardObserver,
-    Sequence,
-    SingleJobShopGraphEnv,
+    ScheduledOperation,
     build_disjunctive_graph,
-    filter_dominated_operations,
     gym,
-    jssp_features,
     load_benchmark_instance,
+    np,
     operation_position,
-    override,
+    plt,
     processing_time,
     ratio_processing_to_total_work,
     release_time,
@@ -199,39 +221,163 @@ def _(
     ft06_graph = build_disjunctive_graph(ft06)
 
 
-    class JobShopEnv(SingleJobShopGraphEnv):
+    class IdleTimeObserver(FeatureObserver):
+        def initialize_features(self):
+            mapping = {FeatureType.JOBS: self._initialize_job_idle_time}
+            for feature_type in self.features:
+                mapping[feature_type]()
+
+        def update(self, scheduled_operation: ScheduledOperation):
+            mapping = {FeatureType.JOBS: self._update_job_idle_time}
+            for feature_type in self.features:
+                mapping[feature_type](scheduled_operation)
+
+        def _initialize_job_idle_time(self):
+            idle_times = np.zeros((self.dispatcher.instance.num_jobs, 1))
+            self.features[FeatureType.JOBS] = idle_times
+            self.last_job_finish_time = {i: 0.0 for i in range(self.dispatcher.instance.num_jobs)}
+
+        def _update_job_idle_time(self, scheduled_operation: ScheduledOperation):
+            job_id = scheduled_operation.operation.job_id
+            operation_id = scheduled_operation.operation.operation_id
+            self.features[FeatureType.JOBS][job_id, 0] += (
+                scheduled_operation.start_time - self.last_job_finish_time[job_id]
+            )
+            self.last_job_finish_time[job_id] = scheduled_operation.end_time
+
+
+    class FinishTimeObserver(FeatureObserver):
+        def initialize_features(self):
+            mapping = {FeatureType.JOBS: self._initialize_job_finish_time}
+            for feature_type in self.features:
+                mapping[feature_type]()
+
+        def update(self, scheduled_operation: ScheduledOperation):
+            mapping = {FeatureType.JOBS: self._update_job_finish_time}
+            for feature_type in self.features:
+                mapping[feature_type](scheduled_operation)
+
+        def _initialize_job_finish_time(self):
+            idle_times = np.zeros((self.dispatcher.instance.num_jobs, 1))
+            self.features[FeatureType.JOBS] = idle_times
+
+        def _update_job_finish_time(self, scheduled_operation: ScheduledOperation):
+            job_id = scheduled_operation.operation.job_id
+            self.features[FeatureType.JOBS][job_id, 0] = scheduled_operation.end_time
+
+
+    class JobShopEnv(gym.Env):
         def __init__(
             self,
-            job_shop_graph: JobShopGraph,
-            feature_observer_configs: Sequence[
-                str | FeatureObserverType | type[FeatureObserver] | FeatureObserverConfig
-            ],
-            reward_function_config: DispatcherObserverConfig[
-                type[RewardObserver]
-            ] = DispatcherObserverConfig(class_type=MakespanReward),
-            graph_updater_config: DispatcherObserverConfig[
-                type[GraphUpdater]
-            ] = DispatcherObserverConfig(class_type=ResidualGraphUpdater),
-            ready_operations_filter: Callable[[Dispatcher, list[Operation]], list[Operation]]
-            | None = filter_dominated_operations,
-            render_mode: str | None = None,
-            render_config: RenderConfig | None = None,
-            use_padding: bool = True,
+            generator: InstanceGenerator,
+            override_instance: JobShopInstance | None = None
         ) -> None:
-            super().__init__(
-                job_shop_graph=job_shop_graph,
-                feature_observer_configs=feature_observer_configs,
-                reward_function_config=reward_function_config,
-                graph_updater_config=graph_updater_config,
-                ready_operations_filter=ready_operations_filter,
-                render_mode=render_mode,
-                render_config=render_config,
-                use_padding=use_padding,
-            )
-            self.action_space = gym.spaces.Discrete(len(DispatchingRule))
-            self.feature_observer_configs = feature_observer_configs
+            super().__init__()
+            self._generator = generator
+            self.max_jobs = self._generator.max_num_jobs
+            self.override_instance = override_instance
 
-        @override
+            self.action_space = gym.spaces.Discrete(n=len(DispatchingRule))
+            self.observation_space = self._get_observation_space()
+
+            self._reset()
+
+        def _get_composite_observer(self) -> CompositeFeatureObserver:
+            feature_observer_config = [
+                DispatcherObserverConfig(
+                    FeatureObserverType.IS_COMPLETED, kwargs=dict(feature_types=[FeatureType.JOBS])
+                ),
+                DispatcherObserverConfig(
+                    FeatureObserverType.DURATION,
+                    kwargs=dict(feature_types=[FeatureType.OPERATIONS, FeatureType.JOBS]),
+                ),
+                DispatcherObserverConfig(
+                    FeatureObserverType.REMAINING_OPERATIONS,
+                    kwargs=dict(feature_types=[FeatureType.JOBS]),
+                ),
+                DispatcherObserverConfig(
+                    FeatureObserverType.EARLIEST_START_TIME,
+                    kwargs=dict(feature_types=[FeatureType.MACHINES]),
+                ),
+                DispatcherObserverConfig(
+                    IdleTimeObserver, kwargs=dict(feature_types=[FeatureType.JOBS])
+                ),
+                DispatcherObserverConfig(
+                    FinishTimeObserver, kwargs=dict(feature_types=[FeatureType.JOBS])
+                ),
+            ]
+
+            return CompositeFeatureObserver.from_feature_observer_configs(
+                dispatcher=self.dispatcher, feature_observer_configs=feature_observer_config
+            )
+
+        @property
+        def instance(self) -> JobShopInstance:
+            return self.dispatcher.instance
+
+        @property
+        def dispatcher(self) -> Dispatcher:
+            return self._dispatcher
+
+        def _get_max_job_duration(self) -> float:
+            return max(self.instance.job_durations)
+
+        def _get_operations_per_job(self) -> np.ndarray:
+            return self.composite_observer.features[FeatureType.JOBS][:, 2].copy()
+
+        def _get_total_duration(self) -> float:
+            return sum(self.instance.job_durations)
+
+        def get_observation(self) -> np.ndarray:
+            # Obeservation is a job x 7 matrix
+            obs = np.zeros((self.max_jobs, 7))
+            local_max_jobs = len(self.composite_observer.features[FeatureType.JOBS])
+            # 0 (IsCompletedObserver) Boolean to say if a job is completed
+            obs[:local_max_jobs, 0] = self.composite_observer.features[FeatureType.JOBS][:, 0]
+            # 1 (duration_observer) Left over time of the currently scheduled operation (scaled by largest duration)
+            for operation in self.dispatcher.ongoing_operations():
+                obs[operation.job_id, 1] = (
+                    self.composite_observer.features[FeatureType.OPERATIONS][
+                        operation.operation.operation_id, 0
+                    ]
+                    / self.max_job_duration
+                )
+            # 2 (position_in_job_observer) Percentage of operations finsihed for a job
+            obs[:local_max_jobs, 2] = (
+                self.composite_observer.features[FeatureType.JOBS][:, 2] / self.operations_per_job
+            )
+            # 3 (duration_observer) Left over time of total completion time for job (scaled by longest total job duration)
+            obs[:local_max_jobs, 3] = (
+                self.composite_observer.features[FeatureType.JOBS][:, 1] / self.max_job_duration
+            )
+            # 4 (earliest_start_time) Time until machine of next operation is completed (scaled by the total duration)
+            machine_times = np.maximum(
+                self.composite_observer.features[FeatureType.MACHINES][:, 0]
+                - self.dispatcher.current_time(),
+                0,
+            )
+            for operation in self.dispatcher.available_operations():
+                obs[operation.job_id, 4] = machine_times[operation.machine_id] / self.total_duration
+            # 5 Idle time since last job's performed action (scaled by sum of all durations)
+            obs[:local_max_jobs, 5] = (
+                np.maximum(
+                    self.dispatcher.current_time()
+                    - self.composite_observer.features[FeatureType.JOBS][:, 4],
+                    0,
+                )
+                / self.total_duration
+            )
+
+            # 6 Jobs sum of idle times
+            obs[:local_max_jobs, 6] = (
+                self.composite_observer.features[FeatureType.JOBS][:, 3] / self.total_duration
+            )
+
+            return obs
+
+        def _get_observation_space(self) -> gym.spaces.Box:
+            return gym.spaces.Box(low=0.0, high=1.0, shape=(self.max_jobs, 7), dtype=float)
+
         def step(self, action: DispatchingRule) -> tuple[dict, float, bool, bool, dict]:
             match action:
                 # case DispatchingRule.RANDOM:
@@ -266,355 +412,411 @@ def _(
 
             self.dispatcher.dispatch(operation=operation)
             obs = self.get_observation()
-            reward = self.reward_function.last_reward
+            reward = self.get_reward(operation=operation)
             done = self.dispatcher.schedule.is_complete()
             truncated = False
-            info = {
-                "feature_names": self.composite_observer.column_names,
-                "available_operations_with_ids": (self.get_available_actions_with_ids()),
-            }
+            info = {}
             return obs, reward, done, truncated, info
 
-        @override
-        def _get_observation(self):
-            return super()._get_observation()
-            return self._get_edge_index()
+        def get_reward(self, operation: Operation) -> float:
+            #reward = self.reward_function.last_reward
+            #reward = self.machine_utalization()
+            new_time = self.dispatcher.current_time()
+            reward = (operation.duration - (new_time - self.last_time)) / self.instance.max_duration
+            self.last_time = new_time
+            return reward
+        
+        
 
-        @override
-        def _get_observation_space(self) -> gym.spaces.Dict:
-            obs_space = super()._get_observation_space()
-            obs_space["edge_index"] = gym.spaces.Box(
-                low=-1,
-                high=len(self.job_shop_graph.nodes) + 1,
-                shape=(2, self.job_shop_graph.num_edges),
-            )
-            return obs_space
+        def _reset(self, instance: JobShopInstance|None = None):
+            if instance is None and self.override_instance is None:
+                next_instance = self._generator.generate()
+            elif instance is not None:
+                next_instance = instance
+            else:
+                next_instance = self.override_instance
+            self._dispatcher = Dispatcher(instance=next_instance)
+            self.composite_observer = self._get_composite_observer()
+            self.max_job_duration = self._get_max_job_duration()
+            self.operations_per_job = self._get_operations_per_job()
+            self.total_duration = self._get_total_duration()
+            self.reward_function = MakespanReward(dispatcher=self.dispatcher)
+            self.gantt_chart_creator = GanttChartCreator(dispatcher=self.dispatcher)
+            self.last_time = 0.0
 
-
-    feature_observer_configs = [
-        DispatcherObserverConfig(
-            jssp_features.FeatureObserverType.IS_READY, kwargs={"feature_types": [FeatureType.JOBS]}
-        ),
-        DispatcherObserverConfig(
-            jssp_features.FeatureObserverType.REMAINING_OPERATIONS,
-            kwargs={"feature_types": [FeatureType.JOBS]},
-        ),
-    ]
-    env = JobShopEnv(job_shop_graph=ft06_graph, feature_observer_configs=feature_observer_configs)
-    env.observation_space
-    return JobShopEnv, env, feature_observer_configs, ft06, ft06_graph
-
-
-@app.cell
-def _(
-    Callable,
-    Dispatcher,
-    DispatcherObserverConfig,
-    FeatureObserverConfig,
-    GraphUpdater,
-    InstanceGenerator,
-    JobShopEnv,
-    JobShopGraph,
-    MakespanReward,
-    MultiJobShopGraphEnv,
-    Operation,
-    RenderConfig,
-    ResidualGraphUpdater,
-    RewardObserver,
-    Sequence,
-    filter_dominated_operations,
-    gym,
-):
-    from copy import deepcopy
-    from job_shop_lib.graphs import build_resource_task_graph
-    from job_shop_lib import JobShopInstance
-    from job_shop_lib.reinforcement_learning import ObservationDict
-    from typing import Any
+        def reset(self, seed: int | None = None, options: Any = None, instance: JobShopInstance | None = None) -> Any:
+            self._reset(instance=instance)
+            return self.get_observation(), {}
 
 
-    class MultiJobShopEnv(MultiJobShopGraphEnv):
-        def __init__(
-            self,
-            instance_generator: InstanceGenerator,
-            feature_observer_configs: Sequence[FeatureObserverConfig],
-            graph_initializer: Callable[[JobShopInstance], JobShopGraph] = build_resource_task_graph,
-            graph_updater_config: DispatcherObserverConfig[
-                type[GraphUpdater]
-            ] = DispatcherObserverConfig(class_type=ResidualGraphUpdater),
-            ready_operations_filter: Callable[
-                [Dispatcher, list[Operation]], list[Operation]
-            ] = filter_dominated_operations,
-            reward_function_config: DispatcherObserverConfig[
-                type[RewardObserver]
-            ] = DispatcherObserverConfig(class_type=MakespanReward),
-            render_mode: str | None = None,
-            render_config: RenderConfig | None = None,
-            use_padding: bool = True,
-        ) -> None:
-            super().__init__(
-                instance_generator=instance_generator,
-                feature_observer_configs=feature_observer_configs,
-                graph_initializer=graph_initializer,
-                graph_updater_config=graph_updater_config,
-                ready_operations_filter=ready_operations_filter,
-                reward_function_config=reward_function_config,
-                render_mode=render_mode,
-                render_config=render_config,
-                use_padding=use_padding,
-            )
+        def machine_utalization(self):
+            total_time = max(1, self.dispatcher.schedule.makespan())
+            machine_busy_time = np.zeros(self.instance.num_machines)
 
-            # Create an instance with the maximum size
-            instance_with_max_size = instance_generator.generate(
-                num_jobs=instance_generator.max_num_jobs,
-                num_machines=instance_generator.max_num_machines,
-            )
-            graph = graph_initializer(instance_with_max_size)
+            for m_id, m_scheduled in enumerate(self.dispatcher.schedule.schedule):
+                machine_busy_time[m_id] = sum(
+                    op.operation.duration for op in m_scheduled
+                )
+            return np.mean(machine_busy_time / total_time)
 
-            self.single_job_shop_graph_env = JobShopEnv(
-                job_shop_graph=graph,
-                feature_observer_configs=feature_observer_configs,
-                reward_function_config=reward_function_config,
-                graph_updater_config=graph_updater_config,
-                ready_operations_filter=ready_operations_filter,
-                render_mode=render_mode,
-                render_config=render_config,
-                use_padding=use_padding,
-            )
-            self.instance_generator = instance_generator
-            self.graph_initializer = graph_initializer
-            self.render_mode = render_mode
-            self.render_config = render_config
-            self.feature_observer_configs = feature_observer_configs
-            self.reward_function_config = reward_function_config
-            self.graph_updater_config = graph_updater_config
+        def makespan(self) -> float:
+            return self.dispatcher.schedule.makespan()
 
-            self.action_space = deepcopy(self.single_job_shop_graph_env.action_space)
-            self.observation_space: gym.spaces.Dict = deepcopy(
-                self.single_job_shop_graph_env.observation_space
-            )
+        def render(self, render_mode: str | None = None) -> plt.Figure | None:
+            """Renders the environment.
 
-        def reset(
-            self,
-            *,
-            seed: int | None = None,
-            options: dict[str, Any] | None = None,
-        ) -> tuple[ObservationDict, dict[str, Any]]:
-            """Resets the environment and returns the initial observation.
+            The rendering mode is set by the `render_mode` attribute:
 
-            Args:
-                seed: Random seed for reproducibility.
-                options: Additional options for reset (currently unused).
-
-            Returns:
-                A tuple containing:
-                - ObservationDict: The initial observation of the environment.
-                - dict: An info dictionary containing additional information about
-                  the reset state. This may include details about the generated
-                  instance or initial graph structure.
+            - human: Renders the current Gannt chart.
+            - save_video: Saves a video of the Gantt chart. Used only if the
+                schedule is completed.
+            - save_gif: Saves a GIF of the Gantt chart. Used only if the schedule
+                is completed.
             """
-            instance = self.instance_generator.generate()
-            graph = self.graph_initializer(instance)
-            self.single_job_shop_graph_env = JobShopEnv(
-                job_shop_graph=graph,
-                feature_observer_configs=self.feature_observer_configs,
-                reward_function_config=self.reward_function_config,
-                ready_operations_filter=self.ready_operations_filter,
-                render_mode=self.render_mode,
-                render_config=self.render_config,
-                use_padding=self.single_job_shop_graph_env.use_padding,
-            )
-            obs, info = self.single_job_shop_graph_env.reset(seed=seed, options=options)
-            if self.use_padding:
-                obs = self._add_padding_to_observation(obs)
+            if render_mode is None:
+                render_mode = self.render_mode
+            if render_mode == "human":
+                self.gantt_chart_creator.plot_gantt_chart()
+                plt.show(block=False)
+            elif render_mode == "save_video":
+                self.gantt_chart_creator.create_video()
+            elif render_mode == "save_gif":
+                self.gantt_chart_creator.create_gif()
+            elif render_mode == "figure":
+                return self.gantt_chart_creator.plot_gantt_chart()
 
-            return obs, info
+
+    env = JobShopEnv(GeneralInstanceGenerator())
+    env.observation_space
     return (
-        Any,
-        JobShopInstance,
-        MultiJobShopEnv,
-        ObservationDict,
-        build_resource_task_graph,
-        deepcopy,
+        FinishTimeObserver,
+        IdleTimeObserver,
+        JobShopEnv,
+        env,
+        ft06,
+        ft06_graph,
     )
 
 
 @app.cell
-def _(env):
+def _(env, ft06):
     _done = False
-    _obs, _ = env.reset()
+    _obs, _ = env.reset(instance=ft06)
     print(env.observation_space)
-    print(_)
     # while not _done:
     for i in range(36):
         _action = env.action_space.sample()
         _obs, _reward, _done, *_ = env.step(_action)
 
-    env.render_mode = "human"
-    env.render()
+    env.render("human")
     return (i,)
 
 
 @app.cell
+def _(GeneralInstanceGenerator, JobShopEnv, make_vec_env):
+    def get_generator(num_jobs: int = 6, num_machines: int = 6):
+        return GeneralInstanceGenerator(
+            num_jobs=num_jobs,
+            num_machines=num_machines,
+            allow_less_jobs_than_machines=True,
+            machines_per_operation=1,
+        )
+
+    def get_env(num_jobs = 6, num_machines = 6, instance = None, n_envs: int = 8):
+        ins = get_generator(num_jobs=num_jobs, num_machines=num_machines)
+        vec_env = make_vec_env(
+            JobShopEnv,
+            n_envs=n_envs,
+            env_kwargs=dict(generator=ins, override_instance = instance),
+        )
+        return vec_env
+    return get_env, get_generator
+
+
+@app.cell
+def _(Any, EvalCallback, gym, optuna):
+    class TrialEvalCallback(EvalCallback):
+        def __init__(
+            self,
+            eval_env: gym.Env,
+            callback_on_new_best: Any = None,
+            callback_after_eval: Any = None,
+            n_eval_episodes: int = 5,
+            eval_freq: int = 10000,
+            log_path: str | None = None,
+            best_model_save_path: str | None = None,
+            deterministic: bool = True,
+            render: bool = False,
+            verbose: int = 1,
+            warn: bool = True,
+            trial: optuna.Trial | None = None,
+        ):
+            super().__init__(
+                eval_env,
+                callback_on_new_best,
+                callback_after_eval,
+                n_eval_episodes,
+                eval_freq,
+                log_path,
+                best_model_save_path,
+                deterministic,
+                render,
+                verbose,
+                warn,
+            )
+            if trial is None:
+                raise ValueError("Trial cannot be None")
+            self.trial = trial
+            self.eval_idx = 0
+            self.is_pruned = False
+
+        def _on_step(self) -> bool:
+            if self.eval_freq > 0 and self.n_calls % self.eval_freq == 0:
+                super()._on_step()
+                self.eval_idx += 1
+                self.trial.report(self.last_mean_reward, self.eval_idx)
+                if self.trial.should_prune():
+                    self.is_pruned = True
+                    return False
+            return True
+
+    return (TrialEvalCallback,)
+
+
+@app.cell
 def _(
-    BaseFeaturesExtractor,
-    GeneralInstanceGenerator,
-    MultiJobShopEnv,
+    JobShopEnv,
+    Monitor,
     PPO,
-    feature_observer_configs,
-    gym,
-    make_vec_env,
-    nn,
-    torch,
+    TrialEvalCallback,
+    get_env,
+    get_generator,
+    load_benchmark_instance,
+    n_jobs,
+    n_machines,
+    optuna,
 ):
-    from torch_geometric.nn import GATConv
+    def objective(trial: optuna.Trial) -> float:
+        num_hidden_layers_pi = trial.suggest_int("hidden_layers_pi", 1, 4)
+        num_hidden_layers_vf = trial.suggest_int("hidden_layers_vf", 1, 4)
+        num_channels_pi = trial.suggest_int("channels_pi", 32, 512)
+        num_channels_vf = trial.suggest_int("channels_vf", 32, 512)
+        batch_size = trial.suggest_int("batch_size", 16, 128)
+        gamma = trial.suggest_float("gamma", 0.9, 1.0)
+        ent_coef = trial.suggest_float("entropy_coefficent", 0.0, 0.3)
+        vf_coef = trial.suggest_float("value_function_coefficent", 0.2, 0.8)
+        clip_range = trial.suggest_float("clip_range", 0.1, 0.5)
+        clip_range_vf = trial.suggest_float("clip_range_value_function", 0.1, 0.5)
+        gae_lambda = trial.suggest_float("gae_lambda", 0.8, 1.0)
+        vec_env = get_env(num_jobs=n_jobs, num_machines=n_machines)
+        net_arch_pi = [num_channels_pi for _ in range(num_hidden_layers_pi)]
+        net_arch_vf = [num_channels_vf for _ in range(num_hidden_layers_vf)]
+        policy_kwargs = dict(net_arch=dict(pi=net_arch_pi, vf=net_arch_vf), ortho_init=False)
+        model = PPO(
+            "MlpPolicy",
+            vec_env,
+            clip_range_vf=clip_range_vf,
+            clip_range=clip_range,
+            vf_coef=vf_coef,
+            ent_coef=ent_coef,
+            gae_lambda=gae_lambda,
+            gamma=gamma,
+            policy_kwargs=policy_kwargs,
+            device="cpu",
+        )
+        eval_env = Monitor(
+            JobShopEnv(
+                get_generator(num_jobs=n_jobs, num_machines=n_machines),
+                override_instance=load_benchmark_instance("la01"),
+            )
+        )
+        eval_callback = TrialEvalCallback(eval_env=eval_env, trial=trial, deterministic=True)
+        nan_encountered = False
+        try:
+            model.learn(
+                total_timesteps=100_000,
+                callback=eval_callback,
+            )
+        except AssertionError as e:
+            print(f"Trial {trial.number} failed: {e}")
+            nan_encountered = True
+        finally:
+            model.env.close()
+            eval_env.close()
+
+        if nan_encountered:
+            return float("nan")
+
+        if eval_callback.is_pruned:
+            raise optuna.TrialPruned()
+
+        return eval_callback.last_mean_reward
+    return (objective,)
 
 
-    class JSSPFeatureExtractor(BaseFeaturesExtractor):
-        def __init__(self, observation_space: gym.spaces.Dict):
-            # We do not know features-dim here before going over all the items,
-            # so put something dummy for now. PyTorch requires calling
-            # nn.Module.__init__ before adding modules
-            super().__init__(observation_space, features_dim=1)
+@app.cell
+def _(MedianPruner, TPESampler, objective, optuna, torch):
+    torch.set_num_threads(1)
 
-            print(observation_space)
-            extractors = {}
+    sampler = TPESampler()
+    pruner = MedianPruner()
 
-            total_concat_size = 0
-            # We need to know size of the output of this extractor,
-            # so go over all the spaces and compute output feature sizes
-            for key, subspace in observation_space.spaces.items():
-                if key == "jobs":
-                    extractors[key] = nn.Sequential(
-                        nn.Flatten(), nn.Linear(subspace.shape[0] * subspace.shape[1], 8), nn.ReLU()
-                    )
-                    total_concat_size += 8
-                elif key == "removed_nodes":
-                    extractors[key] = nn.Sequential(nn.Linear(subspace.shape[0], 32), nn.ReLU())
-                elif key == "edge_index":
-                    pass
-
-            self.extractors = nn.ModuleDict(extractors)
-
-            # Update the features dim manually
-            self._features_dim = total_concat_size
-
-        def forward(self, observations: dict) -> torch.Tensor:
-            encoded_tensor_list = []
-
-            # self.extractors contain nn.Modules that do all the processing.
-
-            for key, extractor in self.extractors.items():
-                print(f"{key=},{observations[key].shape=}")
-                print(extractor)
-                encoded_tensor_list.append(extractor(observations[key]))
-
-            # Return a (B, self._features_dim) PyTorch tensor, where B is batch dimension.
-            print(torch.cat(encoded_tensor_list, dim=1).shape)
-            return torch.cat(encoded_tensor_list, dim=1)
-
-
-    ins = GeneralInstanceGenerator(
-        num_jobs=(5, 15),
-        num_machines=(5, 15),
-        allow_less_jobs_than_machines=True,
-        machines_per_operation=1,
+    study = optuna.create_study(
+        sampler=sampler,
+        pruner=pruner,
+        direction="maximize",
+        study_name="mlp_jssp",
+        storage="sqlite:///db.sqlite3",
     )
-    vec_env = make_vec_env(
-        MultiJobShopEnv,
-        n_envs=8,
-        env_kwargs=dict(
-            instance_generator=ins, feature_observer_configs=feature_observer_configs, use_padding=True
-        ),
-    )
+    try:
+        study.optimize(
+            objective,
+            n_trials=100,
+            show_progress_bar=True,
+            n_jobs=1
+        )
+    except KeyboardInterrupt:
+        print("Optimization interrupted. Exiting...")
 
+    print("Number of finished trials:", len(study.trials))
+    print("Best trial:")
+    best_trial = study.best_trial
+    print("  Value: ", best_trial.value)
+    print("  Params: ")
+    for _key, _value in best_trial.params.items():
+        print(f"    {_key}: {_value}")
+    print("  User attrs: ")
+    for _key, _value in best_trial.user_attrs.items():
+        print(f"    {_key}: {_value}")
+    return best_trial, pruner, sampler, study
+
+
+@app.cell
+def _(gym):
+    from stable_baselines3.common.logger import Figure
+    from stable_baselines3.common.callbacks import BaseCallback
+
+    class TensorBoardEvalCallback(BaseCallback):
+        def __init__(
+            self,
+            eval_env: gym.Env,
+            eval_freq: int = 1000,
+            deterministic: bool = True,
+            render: bool = True,
+            verbose: int = 0,
+        ):
+            super().__init__(verbose)
+            self.eval_env = eval_env
+            self.eval_freq = eval_freq
+            self.deterministic = deterministic
+            self.render = render
+
+        def _on_step(self) -> bool:
+            result = super()._on_step()
+            if self.eval_freq > 0 and self.n_calls % self.eval_freq == 0:
+                try:
+                    env = self.eval_env
+                    done = False
+                    obs, _ = env.reset()
+                    while not done:
+                        action, _ = self.model.predict(obs, deterministic=True)
+                        obs, reward, done, *_ = env.step(action)
+                    # Get the makespan
+                    makespan = env.makespan()
+                
+                    # Log makespan to TensorBoard
+                    self.logger.record("eval/makespan", makespan)
+                    self.eval_env.render_mode = "figure"
+                    fig = self.eval_env.render("figure")
+                    self.logger.record("eval/env_figure", Figure(fig, close=True), exclude=("stdout", "log", "json", "csv"))
+                except Exception as e:
+                    print(f"Failed to log figure or makespan: {e}")
+            return result
+
+    return BaseCallback, Figure, TensorBoardEvalCallback
+
+
+@app.cell
+def _(PPO, TensorBoardEvalCallback, get_env, load_benchmark_instance):
     policy_kwargs = dict(
-        normalize_images=False, features_extractor_class=JSSPFeatureExtractor, net_arch=[40, 32]
+        # normalize_images=False, features_extractor_class=JSSPFeatureExtractor, net_arch=[40, 32]
+        net_arch=dict(pi=[319, 319], vf=[319, 319])
+    )
+    n_jobs = (5, 15)
+    n_machines = (5, 15)
+
+    eval_callback = TensorBoardEvalCallback(
+        eval_env=get_env(num_jobs=n_jobs, num_machines=n_machines,instance=load_benchmark_instance("la01"),n_envs=1).envs[0].unwrapped,
+        deterministic=True,
+        eval_freq=max(1, 12_000 // 8) # adjusted for 8 vecs
     )
 
-    model = PPO("MultiInputPolicy", vec_env, verbose=1, policy_kwargs=policy_kwargs, seed=7823)
-    # model.learn(total_timesteps=200_000)
+
+    model = PPO(
+        "MlpPolicy",
+        get_env(num_jobs=n_jobs, num_machines=n_machines),
+        verbose=1,
+        policy_kwargs=policy_kwargs,
+        device="cpu",
+        ent_coef=0.2,
+        clip_range=0.441,
+        clip_range_vf=0.441,
+        vf_coef=0.8,
+        gamma=0.99,
+        tensorboard_log="new_jssp",
+    )
+    model.learn(total_timesteps=200_000, callback=eval_callback)
     # model.save("multi_random_5_15_5_15")
-    return GATConv, JSSPFeatureExtractor, ins, model, policy_kwargs, vec_env
+    return eval_callback, model, n_jobs, n_machines, policy_kwargs
 
 
 @app.cell
-def _(GeneralInstanceGenerator, deepcopy):
-    class DummyGenerator(GeneralInstanceGenerator):
-        def set_instance(self, instance):
-            self.dummy_instance = instance
-
-        def generate(self, *args, **kwargs):
-            return deepcopy(self.dummy_instance)
-    return (DummyGenerator,)
+def _(eval_callback, model):
+    model.learn(total_timesteps=1_000_000, callback=eval_callback, reset_num_timesteps=False)
+    return
 
 
-@app.cell
-def _(ins, load_benchmark_instance):
-    def dummy_generate(num_jobs=None, num_machines=None):
-        if num_jobs is not None and num_machines is not None:
-            return ins.generate(num_jobs=num_jobs, num_machines=num_machines)
-        return load_benchmark_instance("la05")
-    return (dummy_generate,)
-
-
-@app.cell
-def _(
-    MultiJobShopEnv,
-    deepcopy,
-    dummy_generate,
-    feature_observer_configs,
-    ins,
-    make_vec_env,
-    model,
-):
-    # Finetune
-    fine_tune_model = model.load("multi_random_5_15_5_15")
-    _ins = deepcopy(ins)
-    _ins.generate = dummy_generate
+@app.cell(disabled=True)
+def _(JobShopEnv, ft06, ins, make_vec_env, model):
+    fine_tuned_model = model
     _vec_env = make_vec_env(
-        MultiJobShopEnv,
+        JobShopEnv,
         n_envs=8,
-        env_kwargs=dict(instance_generator=_ins, feature_observer_configs=feature_observer_configs),
+        env_kwargs=dict(generator=ins, override_instance=ft06),
     )
-    # fine_tune_model.set_env(_vec_env)
-    # fine_tune_model.learn(100_000)
-    return (fine_tune_model,)
+    fine_tuned_model.learn(50_000)
+    return (fine_tuned_model,)
 
 
 @app.cell
 def _(
     DispatchingRule,
-    DummyGenerator,
     JobShopEnv,
-    MultiJobShopEnv,
-    build_disjunctive_graph,
-    feature_observer_configs,
-    fine_tune_model,
-    ins,
+    get_generator,
     load_benchmark_instance,
+    model,
+    n_jobs,
+    n_machines,
     plt,
+    torch,
 ):
     from collections import Counter
 
-    to_do = load_benchmark_instance("la10")
-    to_do_graph = build_disjunctive_graph(to_do)
-    dummy_ft06 = DummyGenerator()
-    dummy_ft06.set_instance(to_do)
-    _env = MultiJobShopEnv(ins, feature_observer_configs)
-    _env.instance_generator = dummy_ft06
-    _actual_env = JobShopEnv(to_do_graph, feature_observer_configs)
+    to_do = load_benchmark_instance("ft06")
+    _env = JobShopEnv(get_generator(num_jobs=n_jobs, num_machines=n_machines), override_instance=to_do)
     _done = False
-    _obs, _ = _env.reset()
-    _actual_env.reset()
+    _obs, _ = _env.reset(instance=to_do)
     _taken_actions = []
     while not _done:
-        #_new_obs, _ = fine_tune_model.policy.obs_to_tensor(_obs)
-        #prob = fine_tune_model.policy.get_distribution(_new_obs)
-        #print(prob.distribution.logits[0]/prob.distribution.logits[0].sum()) 
-        _action = fine_tune_model.predict(_obs, deterministic=False)[0]
+        _new_obs, _ = model.policy.obs_to_tensor(_obs)
+        prob = model.policy.get_distribution(_new_obs)
+        prob = prob.distribution.logits[0]/prob.distribution.logits[0].sum() 
+        print(prob.cpu().detach().numpy())
+        # Calculate entropy
+        print(-torch.sum(prob * prob.log()))
+        _action = model.predict(_obs, deterministic=True)[0]
         _taken_actions.append(int(_action))
         _obs, _reward, _done, *_ = _env.step(_action)
-        _actual_env.step(_action)
 
     _action_dist = Counter(_taken_actions)
     plt.figure(figsize=(16, 7))
@@ -622,9 +824,9 @@ def _(
     for key in range(len(DispatchingRule)):
         plt.bar(DispatchingRule(key).name, _action_dist[key])
 
-    _actual_env.render_mode = "human"
-    _actual_env.render()
-    return Counter, dummy_ft06, key, to_do, to_do_graph
+    _env.render_mode = "human"
+    _env.render()
+    return Counter, key, prob, to_do
 
 
 if __name__ == "__main__":
