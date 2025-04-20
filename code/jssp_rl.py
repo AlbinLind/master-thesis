@@ -344,7 +344,7 @@ def _(
                 )
             # 2 (position_in_job_observer) Percentage of operations finsihed for a job
             obs[:local_max_jobs, 2] = (
-                self.composite_observer.features[FeatureType.JOBS][:, 2] / self.operations_per_job
+                (self.operations_per_job - self.composite_observer.features[FeatureType.JOBS][:, 2]) / self.operations_per_job
             )
             # 3 (duration_observer) Left over time of total completion time for job (scaled by longest total job duration)
             obs[:local_max_jobs, 3] = (
@@ -410,6 +410,7 @@ def _(
                     msg = f"Invalid action {action}"
                     raise ValueError(msg)
 
+            operation = self.dispatcher.next_operation(action)
             self.dispatcher.dispatch(operation=operation)
             obs = self.get_observation()
             reward = self.get_reward(operation=operation)
@@ -486,8 +487,10 @@ def _(
                 return self.gantt_chart_creator.plot_gantt_chart()
 
 
-    env = JobShopEnv(GeneralInstanceGenerator())
+    env = JobShopEnv(GeneralInstanceGenerator(num_jobs=6, num_machines=6), override_instance=load_benchmark_instance("ft06"))
     env.observation_space
+    env.reset()[0]
+    env.step(5)
     return (
         FinishTimeObserver,
         IdleTimeObserver,
@@ -767,7 +770,7 @@ def _(
             # observation_space: (n, 7)
             super().__init__(observation_space, features_dim)
             input_dim = observation_space.shape[-1]
-        
+
             self.phi = nn.Sequential(
                 nn.Linear(input_dim, hidden_dim),
                 nn.ReLU(),

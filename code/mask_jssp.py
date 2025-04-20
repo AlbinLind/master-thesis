@@ -336,12 +336,12 @@ def get_generator(num_jobs: int = 6, num_machines: int = 6):
         machines_per_operation=1,
     )
 
-    def observation(self, observation: ResourceTaskGraphObservationDict):
 
 
 class GraphDataWrapper(gym.ObservationWrapper):
     def __init__(self, env: gym.Env) -> None:
         super().__init__(env)
+    def observation(self, observation: ResourceTaskGraphObservationDict):
 
 
 
