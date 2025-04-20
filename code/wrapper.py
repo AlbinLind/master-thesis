@@ -909,7 +909,7 @@ def _(MaskablePPO, make_vec_env):
 
 @app.cell
 def _(gym, new_model):
-    _env = gym.make("tassel/jssenv-v0", instance_name="ft06")
+    _env = gym.make("tassel/jssenv-v0", instance_name="la01")
     obs, _ = _env.reset()
     done = False
     while not done:
