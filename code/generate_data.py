@@ -534,10 +534,12 @@ class JssEnv(gym.Env):
             self._add_surrogate_measures()
             to_save = self.dispatcher.schedule.to_dict()
             JssEnv.save_path_base.mkdir(parents=True, exist_ok=True)
+            save_name = str(uuid.uuid4()) + ".json"
             save_path = (
                 JssEnv.save_path_base
                 / self.dispatcher.instance.name
-                / (str(uuid.uuid4()) + ".json")
+                / save_name[:2]
+                / save_name[2:]
             )
             save_path.parent.mkdir(parents=True, exist_ok=True)
             with open(save_path, "w") as f:
@@ -579,7 +581,9 @@ if __name__ == "__main__":
     policy_kwargs = dict(net_arch=[319, 319])
     new_model = MaskablePPO(
         "MlpPolicy",
-        make_vec_env("master_thesis/JssEnv-v1", env_kwargs=dict(instance_name=eval), n_envs=8),
+        make_vec_env(
+            "master_thesis/JssEnv-v1", env_kwargs=dict(instance_name=eval), n_envs=8
+        ),
         verbose=1,
         policy_kwargs=policy_kwargs,
         gamma=1.0,
@@ -589,12 +593,19 @@ if __name__ == "__main__":
         clip_range_vf=0.541,
     )
     new_model.learn(total_timesteps=100_000)
-    new_model.save(f"{eval}_model")
-    new_model = MaskablePPO.load("ft06_model", env=make_vec_env("master_thesis/JssEnv-v1", env_kwargs=dict(instance_name=eval), n_envs=8))
-    env = gym.make("master_thesis/JssEnv-v1", instance_name="ft06")
+    new_model.save(f"models/{eval}_model")
+    new_model = MaskablePPO.load(
+        f"models/{eval}_model",
+        env=make_vec_env(
+            "master_thesis/JssEnv-v1", env_kwargs=dict(instance_name=eval), n_envs=8
+        ),
+    )
+    env = gym.make("master_thesis/JssEnv-v1", instance_name=eval)
     obs, _ = env.reset()
     done = False
     while not done:
-        action, _ = new_model.predict(obs, deterministic=True, action_masks=env.unwrapped.action_masks())
+        action, _ = new_model.predict(
+            obs, deterministic=True, action_masks=env.unwrapped.action_masks()
+        )
         obs, reward, done, _, _ = env.step(action)
     env.unwrapped.render("human")
