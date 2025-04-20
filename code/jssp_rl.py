@@ -425,8 +425,8 @@ def _(
             reward = (operation.duration - (new_time - self.last_time)) / self.instance.max_duration
             self.last_time = new_time
             return reward
-        
-        
+
+
 
         def _reset(self, instance: JobShopInstance|None = None):
             if instance is None and self.override_instance is None:
@@ -586,6 +586,7 @@ def _(Any, EvalCallback, gym, optuna):
 @app.cell
 def _(
     JobShopEnv,
+    LSTMFeatureExtractor,
     Monitor,
     PPO,
     TrialEvalCallback,
@@ -597,10 +598,13 @@ def _(
     optuna,
 ):
     def objective(trial: optuna.Trial) -> float:
-        num_hidden_layers_pi = trial.suggest_int("hidden_layers_pi", 1, 4)
-        num_hidden_layers_vf = trial.suggest_int("hidden_layers_vf", 1, 4)
-        num_channels_pi = trial.suggest_int("channels_pi", 32, 512)
-        num_channels_vf = trial.suggest_int("channels_vf", 32, 512)
+        # Policy Structure
+        num_hidden_layers = trial.suggest_int("hidden_layers", 1, 4)
+        num_channels = trial.suggest_int("channels", 32, 512)
+        # Extractor Structure
+        features_dim = trial.suggest_int("features_extractor_out_dim", 8, 128)
+        hidden_dim = trial.suggest_int("hidden_dim", 8, 128)
+        # PPO Parameters
         batch_size = trial.suggest_int("batch_size", 16, 128)
         gamma = trial.suggest_float("gamma", 0.9, 1.0)
         ent_coef = trial.suggest_float("entropy_coefficent", 0.0, 0.3)
@@ -608,10 +612,18 @@ def _(
         clip_range = trial.suggest_float("clip_range", 0.1, 0.5)
         clip_range_vf = trial.suggest_float("clip_range_value_function", 0.1, 0.5)
         gae_lambda = trial.suggest_float("gae_lambda", 0.8, 1.0)
-        vec_env = get_env(num_jobs=n_jobs, num_machines=n_machines)
-        net_arch_pi = [num_channels_pi for _ in range(num_hidden_layers_pi)]
-        net_arch_vf = [num_channels_vf for _ in range(num_hidden_layers_vf)]
-        policy_kwargs = dict(net_arch=dict(pi=net_arch_pi, vf=net_arch_vf), ortho_init=False)
+
+        vec_env = get_env(num_jobs=n_jobs, num_machines=n_machines,n_envs=2)
+        net_arch = [num_channels for _ in range(num_hidden_layers)]
+        policy_kwargs = dict(
+            net_arch=net_arch,
+            ortho_init=False,
+            features_extractor_class=LSTMFeatureExtractor,
+            features_extractor_kwargs=dict(
+                features_dim=features_dim,
+                hidden_dim=hidden_dim,
+            ),
+        )
         model = PPO(
             "MlpPolicy",
             vec_env,
@@ -622,7 +634,6 @@ def _(
             gae_lambda=gae_lambda,
             gamma=gamma,
             policy_kwargs=policy_kwargs,
-            device="cpu",
         )
         eval_env = Monitor(
             JobShopEnv(
@@ -665,7 +676,7 @@ def _(MedianPruner, TPESampler, objective, optuna, torch):
         sampler=sampler,
         pruner=pruner,
         direction="maximize",
-        study_name="mlp_jssp",
+        study_name="transformer_jssp",
         storage="sqlite:///db.sqlite3",
     )
     try:
@@ -673,7 +684,7 @@ def _(MedianPruner, TPESampler, objective, optuna, torch):
             objective,
             n_trials=100,
             show_progress_bar=True,
-            n_jobs=1
+            n_jobs=3,
         )
     except KeyboardInterrupt:
         print("Optimization interrupted. Exiting...")
@@ -723,7 +734,7 @@ def _(gym):
                         obs, reward, done, *_ = env.step(action)
                     # Get the makespan
                     makespan = env.makespan()
-                
+
                     # Log makespan to TensorBoard
                     self.logger.record("eval/makespan", makespan)
                     self.eval_env.render_mode = "figure"
@@ -737,54 +748,109 @@ def _(gym):
 
 
 @app.cell
-def _(PPO, TensorBoardEvalCallback, get_env, load_benchmark_instance):
+def _(
+    BaseFeaturesExtractor,
+    Callable,
+    PPO,
+    TensorBoardEvalCallback,
+    get_env,
+    gym,
+    load_benchmark_instance,
+    nn,
+):
+    from stable_baselines3.common.torch_layers import FlattenExtractor
+    from stable_baselines3.dqn import DQN
+
+
+    class DeepSetFeatureExtractor(BaseFeaturesExtractor):
+        def __init__(self, observation_space: gym.spaces.Box, features_dim: int = 64, hidden_dim: int = 64):
+            # observation_space: (n, 7)
+            super().__init__(observation_space, features_dim)
+            input_dim = observation_space.shape[-1]
+        
+            self.phi = nn.Sequential(
+                nn.Linear(input_dim, hidden_dim),
+                nn.ReLU(),
+                nn.Linear(hidden_dim, hidden_dim),
+                nn.ReLU()
+            )
+            self.rho = nn.Sequential(
+                nn.Linear(hidden_dim, features_dim),
+                nn.ReLU()
+            )
+
+        def forward(self, x):
+            # x: (batch_size, n, 7)
+            mask = (x.abs().sum(dim=-1, keepdim=True) != 0).float()  # mask padded rows
+            phi_x = self.phi(x) * mask  # (batch, n, hidden_dim)
+            pooled = phi_x.sum(dim=1)  # (batch, hidden_dim)
+            return self.rho(pooled)
+
     policy_kwargs = dict(
-        # normalize_images=False, features_extractor_class=JSSPFeatureExtractor, net_arch=[40, 32]
-        net_arch=dict(pi=[319, 319], vf=[319, 319])
+        #net_arch=[94],
+        features_extractor_class=DeepSetFeatureExtractor,
+        #features_extractor_kwargs=dict(features_dim=32)
+        share_features_extractor=False,
     )
-    n_jobs = (5, 15)
-    n_machines = (5, 15)
+    n_jobs = 10#(5, 15)
+    n_machines = 5#(5, 15)
 
     eval_callback = TensorBoardEvalCallback(
-        eval_env=get_env(num_jobs=n_jobs, num_machines=n_machines,instance=load_benchmark_instance("la01"),n_envs=1).envs[0].unwrapped,
+        eval_env=get_env(
+            num_jobs=n_jobs, num_machines=n_machines, instance=load_benchmark_instance("la01"), n_envs=1
+        )
+        .envs[0]
+        .unwrapped,
         deterministic=True,
-        eval_freq=max(1, 12_000 // 8) # adjusted for 8 vecs
+        eval_freq=max(1, 15_000 // 8),  # adjusted for 8 vecs
     )
+
+
+    def linear_scheduler(initial_value: float) -> Callable[[float], float]:
+        def func(progress_remaining: float) -> float:
+            return progress_remaining * initial_value
+
+        return func
 
 
     model = PPO(
         "MlpPolicy",
-        get_env(num_jobs=n_jobs, num_machines=n_machines),
+        get_env(num_jobs=n_jobs, num_machines=n_machines,instance=load_benchmark_instance("la01")),
         verbose=1,
         policy_kwargs=policy_kwargs,
-        device="cpu",
-        ent_coef=0.2,
-        clip_range=0.441,
-        clip_range_vf=0.441,
-        vf_coef=0.8,
-        gamma=0.99,
-        tensorboard_log="new_jssp",
+        batch_size=256,
+        ent_coef=1.0,
+        clip_range=10000.0,
+        clip_range_vf=0.186,
+        vf_coef=0.220,
+        #gamma=0.9943,
+        gamma=1.0,
+        tensorboard_log="overfitting",
+        gae_lambda=0.98,
+        learning_rate=linear_scheduler(1e-3),
     )
-    model.learn(total_timesteps=200_000, callback=eval_callback)
-    # model.save("multi_random_5_15_5_15")
-    return eval_callback, model, n_jobs, n_machines, policy_kwargs
-
-
-@app.cell
-def _(eval_callback, model):
-    model.learn(total_timesteps=1_000_000, callback=eval_callback, reset_num_timesteps=False)
-    return
+    model.learn(total_timesteps=500_000, callback=eval_callback)
+    #model.save("transformer_5_15_5_15")
+    return (
+        DQN,
+        DeepSetFeatureExtractor,
+        FlattenExtractor,
+        eval_callback,
+        linear_scheduler,
+        model,
+        n_jobs,
+        n_machines,
+        policy_kwargs,
+    )
 
 
 @app.cell(disabled=True)
-def _(JobShopEnv, ft06, ins, make_vec_env, model):
+def _(get_env, load_benchmark_instance, model, n_jobs, n_machines):
+
     fine_tuned_model = model
-    _vec_env = make_vec_env(
-        JobShopEnv,
-        n_envs=8,
-        env_kwargs=dict(generator=ins, override_instance=ft06),
-    )
-    fine_tuned_model.learn(50_000)
+    _vec_env = get_env(num_jobs=n_jobs,num_machines=n_machines, instance=load_benchmark_instance("la01"))
+    fine_tuned_model.set_env(_vec_env)
+    fine_tuned_model.learn(100_000)
     return (fine_tuned_model,)
 
 
@@ -797,24 +863,26 @@ def _(
     model,
     n_jobs,
     n_machines,
+    np,
     plt,
     torch,
 ):
     from collections import Counter
 
-    to_do = load_benchmark_instance("ft06")
+    _model = model
+    to_do = load_benchmark_instance("la01")
     _env = JobShopEnv(get_generator(num_jobs=n_jobs, num_machines=n_machines), override_instance=to_do)
     _done = False
     _obs, _ = _env.reset(instance=to_do)
     _taken_actions = []
     while not _done:
-        _new_obs, _ = model.policy.obs_to_tensor(_obs)
-        prob = model.policy.get_distribution(_new_obs)
+        _new_obs, _ = _model.policy.obs_to_tensor(_obs)
+        prob = _model.policy.get_distribution(_new_obs)
         prob = prob.distribution.logits[0]/prob.distribution.logits[0].sum() 
-        print(prob.cpu().detach().numpy())
+        print(np.round(prob.cpu().detach().numpy(), 3))
         # Calculate entropy
         print(-torch.sum(prob * prob.log()))
-        _action = model.predict(_obs, deterministic=True)[0]
+        _action = _model.predict(_obs, deterministic=True)[0]
         _taken_actions.append(int(_action))
         _obs, _reward, _done, *_ = _env.step(_action)
 
