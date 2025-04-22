@@ -3,6 +3,25 @@ This is a weekly summary of what I have done, ideas I've had and other things I
 want to remember. It's a place to reflect on the week and to look forward to the
 following week.
 
+## Week 3 - 2025-04-14
+By the end of this week I finally managed to get an RL implementation working. The
+road to having it work was quite long and twisty, but I now have something I can
+use that works with makespan as the metric. The implementation, based on a paper,
+is quite elegant in the way that it is simple, compared to the other much more
+complex graph neural nets (which I could not find a good implementation of). The
+results of running the RL algorithm is good. It finds the optimal value for decent
+sized problem sizes, and very quickly for smaller (e.g. `ft06`).
+Furthermore, I implemented 4 different surrogate measures, that was shown to have
+a high correlation with the robustness of a schedule.
+
+The focus for the coming week will be to get the training process up and running.
+I save each episodes schedule together with the surrogate measures that I decided
+upon. What I now have to do is do simulation on these schedules and save it
+together with the surrogate measures. Once that is done, I can train what I think
+first will be a linear regression model on the data. Further, I think that I will
+stick to one benchmark instance to see how well it performs, and later combine
+all of the different instances.
+
 ## Week 2 - 2025-04-07
 This week got a little disturbed by family visiting. However, I started to code
 the environment for the reinforcement learning algorithm. Furthermore, I decided
