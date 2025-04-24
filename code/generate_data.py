@@ -27,7 +27,7 @@ def get_free_slack(
     schedule: Schedule, divide_with_duration: bool = False
 ) -> list[float]:
     """Returns the total float time (or slack time) of each operation in the schedule."""
-    slack_times = [0.0 for _ in range(schedule.num_scheduled_operations)]
+    slack_times = [0.0 for _ in range(schedule.instance.num_operations)]
     for machine_seq in schedule.schedule:
         for idx, op in enumerate(machine_seq):
             op: ScheduledOperation
@@ -35,12 +35,14 @@ def get_free_slack(
             job_ops = schedule.instance.jobs[op.job_id]
             if op.position_in_job < len(job_ops) - 1:
                 next_op = job_ops[op.position_in_job + 1]
-                next_scheduled_op = next(
-                    filter(
-                        lambda x: x.operation.job_id == op.job_id,
-                        schedule.schedule[next_op.machine_id],
-                    )
-                )
+                filtered_ops = [
+                    j_op
+                    for j_op in schedule.schedule[next_op.machine_id]
+                    if j_op.operation.job_id == op.job_id
+                ]
+                if len(filtered_ops) == 0:
+                    continue
+                next_scheduled_op = filtered_ops[0]
                 min_slack = next_scheduled_op.start_time - op.end_time
             if idx < len(machine_seq) - 1:
                 next_op = machine_seq[idx + 1]
@@ -527,24 +529,30 @@ class JssEnv(gym.Env):
         self.dispatcher.schedule.metadata["avg_ratio"] = avg_ratio
         self.dispatcher.schedule.metadata["avg_fi"] = avg_fi
 
+    def save_to_json(self):
+        self._add_surrogate_measures()
+        to_save = self.dispatcher.schedule.to_dict()
+        JssEnv.save_path_base.mkdir(parents=True, exist_ok=True)
+        save_name = str(uuid.uuid4()) + ".json"
+        save_path = (
+            JssEnv.save_path_base
+            / self.dispatcher.instance.name
+            / save_name[:2]
+            / save_name[2:]
+        )
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(save_path, "w") as f:
+            json.dump(to_save, f, indent=4)
+
+
     def _is_done(self):
         if self.nb_legal_actions == 0:
             self.last_time_step = self.current_time_step
             self.last_solution = self.solution
-            self._add_surrogate_measures()
-            to_save = self.dispatcher.schedule.to_dict()
-            JssEnv.save_path_base.mkdir(parents=True, exist_ok=True)
-            save_name = str(uuid.uuid4()) + ".json"
-            save_path = (
-                JssEnv.save_path_base
-                / self.dispatcher.instance.name
-                / save_name[:2]
-                / save_name[2:]
-            )
-            save_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(save_path, "w") as f:
-                json.dump(to_save, f, indent=4)
+            self.save_to_json()
             return True
+        if np.random.rand() < 0.5:
+            self.save_to_json()
         return False
 
     def render(self, render_mode: str | None = None) -> Any:
@@ -563,7 +571,6 @@ class JssEnv(gym.Env):
             render_mode = self.render_mode
         if render_mode == "human":
             self.gantt_chart_creator.plot_gantt_chart()
-            plt.show(block=False)
         elif render_mode == "save_video":
             self.gantt_chart_creator.create_video()
         elif render_mode == "save_gif":
@@ -577,7 +584,7 @@ class JssEnv(gym.Env):
 
 if __name__ == "__main__":
     gym.register("master_thesis/JssEnv-v1", entry_point=JssEnv)
-    eval = "la01"
+    eval = "ft06"
     policy_kwargs = dict(net_arch=[319, 319])
     new_model = MaskablePPO(
         "MlpPolicy",
@@ -609,3 +616,6 @@ if __name__ == "__main__":
         )
         obs, reward, done, _, _ = env.step(action)
     env.unwrapped.render("human")
+    with open("schedule.json", "w") as f: 
+        json.dump(env.unwrapped.dispatcher.schedule.to_dict(), f)
+    plt.show()
