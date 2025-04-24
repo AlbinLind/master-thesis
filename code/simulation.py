@@ -132,5 +132,18 @@ def gather_robustness_scores(
 
 
 if __name__ == "__main__":
-    instance = "la01"
+    instance = "ft06"
     gather_robustness_scores(instance, limit=100000)
+    # with open("robust_schedule.json", "r") as f:
+    #     schedule_dict = json.load(f)
+    # schedule = Schedule.from_dict(**schedule_dict)[0]
+    # lower_duration = schedule.instance.durations_matrix_array * -0.3
+    # upper_duration = schedule.instance.durations_matrix_array * 0.3
+    # makespans, initial_makespan = simulate(
+    #     schedule,
+    #     lower_duration,
+    #     upper_duration,
+    #     n_simulations=100_000,
+    # )
+    # robustness_score = robustness_measure(makespans, initial_makespan)
+    # print(f"Robustness score: {robustness_score}")
