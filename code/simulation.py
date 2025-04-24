@@ -70,10 +70,11 @@ def simulate(
     instance_dict = schedule.instance.to_dict()
     job_sequences = get_job_sequences(schedule)
 
-    for _ in tqdm(range(n_simulations), leave=False, position=1):
+    duration_matrices = rng.uniform(lower_duration, upper_duration + 1, size=(n_simulations, *durations_matrix.shape))
+
+    for i in tqdm(range(n_simulations), leave=False, position=1):
         new_durations_matrix = durations_matrix.copy()
-        random_durations = rng.uniform(lower_duration, upper_duration + 1)
-        new_durations_matrix += random_durations
+        new_durations_matrix += duration_matrices[i]
         instance_dict["duration_matrix"] = new_durations_matrix
         new_instance = JobShopInstance.from_matrices(**instance_dict)
         new_schedule = Schedule.from_job_sequences(
