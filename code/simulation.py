@@ -71,8 +71,11 @@ def simulate(
     job_sequences = get_job_sequences(schedule)
 
     duration_matrices = rng.uniform(lower_duration, upper_duration + 1, size=(n_simulations, *durations_matrix.shape))
+    iterator = range(n_simulations)
+    if n_simulations >= 5_000:
+        iterator = tqdm(iterator, leave=False, position=1)
 
-    for i in tqdm(range(n_simulations), leave=False, position=1):
+    for i in iterator:
         new_durations_matrix = durations_matrix.copy()
         new_durations_matrix += duration_matrices[i]
         instance_dict["duration_matrix"] = new_durations_matrix
