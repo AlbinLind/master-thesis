@@ -33,7 +33,6 @@ def find_saved_schedules(
         if not folder.is_dir():
             continue
         files: Generator[Path, None, None] = folder.glob("*.json")
-        # Use itertools.islice to limit the number of files
         schedule_paths.extend(
             itertools.takewhile(lambda x: len(schedule_paths) < limit, files)
         )
