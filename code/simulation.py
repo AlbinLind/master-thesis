@@ -1,11 +1,13 @@
-from copy import deepcopy
-from tqdm import tqdm
 import itertools
-import numpy as np
 import json
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from copy import deepcopy
 from pathlib import Path
 from typing import Generator
+
+import numpy as np
 from job_shop_lib import JobShopInstance, Schedule
+from tqdm import tqdm
 
 
 def load_schedule(path: Path) -> Schedule:
@@ -18,7 +20,7 @@ def load_schedule(path: Path) -> Schedule:
 
 
 def find_saved_schedules(
-    instance_saved_schedule_path: Path, *, limit: int = 10
+    instance_saved_schedule_path: Path, *, limit: int = 10, iter_over_dir: bool = True
 ) -> list[Path]:
     """Find all saved schedules in the given directory.
 
@@ -30,8 +32,10 @@ def find_saved_schedules(
     for folder in instance_saved_schedule_path.iterdir():
         if len(schedule_paths) >= limit:
             break
-        if not folder.is_dir():
+        if not folder.is_dir() and iter_over_dir:
             continue
+        if not iter_over_dir:
+            folder = instance_saved_schedule_path
         files: Generator[Path, None, None] = folder.glob("*.json")
         schedule_paths.extend(
             itertools.takewhile(lambda x: len(schedule_paths) < limit, files)
@@ -69,7 +73,11 @@ def simulate(
     instance_dict = schedule.instance.to_dict()
     job_sequences = get_job_sequences(schedule)
 
-    duration_matrices = rng.uniform(lower_duration, upper_duration + 1, size=(n_simulations, *durations_matrix.shape))
+    duration_matrices = rng.uniform(
+        lower_duration,
+        upper_duration + 1,
+        size=(n_simulations, *durations_matrix.shape),
+    )
     iterator = range(n_simulations)
     if n_simulations >= 5_000:
         iterator = tqdm(iterator, leave=False, position=1)
@@ -96,6 +104,61 @@ def robustness_measure(
     return np.quantile(makespans_ratio, alpha).astype(float)
 
 
+def process_sub_folder(
+    folder: Path,
+    position: int,
+    *,
+    rho: float = 0.3,
+    alpha: float = 0.95,
+    limit: int = 1_000_000,
+    n_simulations: int = 1_000,
+):
+    """Process the sub-folder and gather robustness scores."""
+    assert folder.exists()
+    instance_schedule_paths = find_saved_schedules(
+        folder,
+        limit=limit,
+        iter_over_dir=False,
+    )
+    assert len(instance_schedule_paths) > 0
+    assert len(instance_schedule_paths) <= limit
+
+    _first_schedule = load_schedule(instance_schedule_paths[0])
+    lower_duration = deepcopy(-_first_schedule.instance.durations_matrix_array * rho)
+    upper_duration = deepcopy(_first_schedule.instance.durations_matrix_array * rho)
+
+    for schedule_path in tqdm(
+        instance_schedule_paths, position=position % 8 + 1, desc=f"Processing {folder.name}", leave=False
+    ):
+    # for schedule_path in instance_schedule_paths:
+        schedule = load_schedule(schedule_path)
+        if schedule.metadata.get("robustness_score") is not None:
+            continue
+        robustness_score = robustness_measure(
+            *simulate(
+                schedule,
+                lower_duration,
+                upper_duration,
+                n_simulations=n_simulations,
+            ),
+            alpha=alpha,
+        )
+        schedule.metadata["robustness_score"] = robustness_score
+        with schedule_path.open("w") as f:
+            json.dump(schedule.to_dict(), f, indent=4)
+
+
+def process_parallel(
+    instance: str,
+):
+    schedule_base_path = Path(f"./saved_schedules/{instance}/")
+    assert schedule_base_path.exists()
+    subfolders = [f for f in schedule_base_path.iterdir() if f.is_dir()]
+    with ProcessPoolExecutor() as executor:
+        # list(executor.map(process_sub_folder, subfolders, range(len(subfolders))))
+        list(tqdm(executor.map(process_sub_folder, subfolders, range(len(subfolders))), total=len(subfolders), desc="Processing folders", position=0, leave=True))
+
+
 def gather_robustness_scores(
     instance: str,
     *,
@@ -120,6 +183,8 @@ def gather_robustness_scores(
 
     for schedule_path in tqdm(instance_schedule_paths, position=0):
         schedule = load_schedule(schedule_path)
+        if schedule.metadata.get("robustness_score") is not None:
+            continue
         robustness_score = robustness_measure(
             *simulate(
                 schedule,
@@ -135,18 +200,19 @@ def gather_robustness_scores(
 
 
 if __name__ == "__main__":
-    instance = "ft06"
-    gather_robustness_scores(instance, limit=100000)
-    # with open("robust_schedule.json", "r") as f:
-    #     schedule_dict = json.load(f)
-    # schedule = Schedule.from_dict(**schedule_dict)[0]
-    # lower_duration = schedule.instance.durations_matrix_array * -0.3
-    # upper_duration = schedule.instance.durations_matrix_array * 0.3
-    # makespans, initial_makespan = simulate(
-    #     schedule,
-    #     lower_duration,
-    #     upper_duration,
-    #     n_simulations=100_000,
-    # )
-    # robustness_score = robustness_measure(makespans, initial_makespan)
-    # print(f"Robustness score: {robustness_score}")
+    instance = "la01"
+    # gather_robustness_scores(instance, limit=100000)
+    # process_parallel(instance)
+    with open(f"schedule_{instance}.json", "r") as f:
+        schedule_dict = json.load(f)
+    schedule = Schedule.from_dict(**schedule_dict)
+    lower_duration = schedule.instance.durations_matrix_array * -0.3
+    upper_duration = schedule.instance.durations_matrix_array * 0.3
+    makespans, initial_makespan = simulate(
+        schedule,
+        lower_duration,
+        upper_duration,
+        n_simulations=100_000,
+    )
+    robustness_score = robustness_measure(makespans, initial_makespan)
+    print(f"Robustness score: {robustness_score}")
