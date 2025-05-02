@@ -63,6 +63,8 @@ def collect_scores(
     for schedule_path in schedules:
         results = json.load(schedule_path.open("r"))
         metadata = results["metadata"]
+        if dependent_column not in metadata:
+            continue
         robustness_score = metadata[dependent_column]
         entry = []
         for col in columns:
@@ -70,12 +72,13 @@ def collect_scores(
         y.append(robustness_score)
         x.append(entry)
 
+    print(f"Collected {len(x)} schedules with robustness scores")
     df = pd.DataFrame(x, columns=columns)
     df[dependent_column] = y
     df.to_csv(save_data_path, index=False)
 
 
 if __name__ == "__main__":
-    instance = "la01"
+    instance = "ft06"
     save_path = Path("./robustness_scores/") / f"{instance}_robustness_scores.csv"
     collect_scores(instance, save_data_path=save_path)
