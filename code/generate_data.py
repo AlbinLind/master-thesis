@@ -584,7 +584,7 @@ class JssEnv(gym.Env):
 
 if __name__ == "__main__":
     gym.register("master_thesis/JssEnv-v1", entry_point=JssEnv)
-    eval = "ft06"
+    eval = "la01"
     policy_kwargs = dict(net_arch=[319, 319])
     new_model = MaskablePPO(
         "MlpPolicy",
@@ -599,7 +599,7 @@ if __name__ == "__main__":
         clip_range=0.541,
         clip_range_vf=0.541,
     )
-    new_model.learn(total_timesteps=100_000)
+    new_model.learn(total_timesteps=150_000)
     new_model.save(f"models/{eval}_model")
     new_model = MaskablePPO.load(
         f"models/{eval}_model",
@@ -616,6 +616,6 @@ if __name__ == "__main__":
         )
         obs, reward, done, _, _ = env.step(action)
     env.unwrapped.render("human")
-    with open("schedule.json", "w") as f: 
+    with open(f"schedule_{eval}.json", "w") as f: 
         json.dump(env.unwrapped.dispatcher.schedule.to_dict(), f)
     plt.show()
