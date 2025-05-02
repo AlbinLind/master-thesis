@@ -551,7 +551,7 @@ class JssEnv(gym.Env):
             self.last_solution = self.solution
             self.save_to_json()
             return True
-        if np.random.rand() < 0.5:
+        if np.random.rand() < 0.3:
             self.save_to_json()
         return False
 
