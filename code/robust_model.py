@@ -435,14 +435,16 @@ class JssEnv(gym.Env):
         ).reshape(1, -1)
         warnings.filterwarnings("ignore", category=UserWarning)
         pred = self.reward_model.predict(surrogate_measures)
-        scaled_pred = np.clip(pred[0] / 100.0, 0.0, 1.0)
-        diff = (scaled_pred - self.last_pred) 
-        if self.last_pred > 0:
-            diff /= self.last_pred
-        self.last_pred = scaled_pred
+        scaled_pred = pred[0] / 100.0
+        # scaled_pred = np.clip(pred[0] / 100.0, 0.0, 1.0)
+        diff = scaled_pred - self.last_pred
+        # if self.last_pred > 0:
+        #     diff /= self.last_pred
+        # self.last_pred = scaled_pred
 
         # we then need to scale the reward
-        scaled_reward = self._reward_scaler(reward) - diff
+        # scaled_reward = self._reward_scaler(reward)
+        scaled_reward = -diff
         return (
             self._get_current_state_representation(),
             scaled_reward,
@@ -552,7 +554,7 @@ class JssEnv(gym.Env):
     @property
     def reward_model(self) -> Pipeline:
         if not hasattr(self, "_reward_model"):
-            with open("model.pkl", "rb") as f:
+            with open(f"model_{self.instance.name}.pkl", "rb") as f:
                 self._reward_model = pickle.load(f)
         return self._reward_model
 
@@ -636,7 +638,7 @@ if __name__ == "__main__":
         clip_range=0.541,
         clip_range_vf=0.541,
     )
-    new_model.learn(total_timesteps=100_000)
+    new_model.learn(total_timesteps=150_000)
     new_model.save(f"models/{eval}_robust_model")
     new_model = MaskablePPO.load(
         f"models/{eval}_robust_model",
@@ -655,6 +657,6 @@ if __name__ == "__main__":
         )
         obs, reward, done, _, _ = env.step(action)
     env.unwrapped.render("human")
-    with open("robust_schedule.json", "w") as f:
+    with open(f"robust_schedule_{eval}.json", "w") as f:
         json.dump(env.unwrapped.dispatcher.schedule.to_dict(), f)
     plt.show()
