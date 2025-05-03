@@ -110,7 +110,7 @@ def process_sub_folder(
     *,
     rho: float = 0.3,
     alpha: float = 0.95,
-    limit: int = 5_000,
+    limit: int = 500,
     n_simulations: int = 1_000,
 ):
     """Process the sub-folder and gather robustness scores."""
