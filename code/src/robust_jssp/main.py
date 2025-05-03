@@ -1,6 +1,7 @@
 import json
 import pickle
 from pathlib import Path
+from pprint import pp
 
 import gymnasium as gym
 import matplotlib.pyplot as plt
@@ -69,7 +70,7 @@ def run_simulation(instance: str):
     process_parallel(instance, base_path=BASE_PATH)
 
 
-def get_normal_robustness_score(instance: str):
+def get_normal_robustness_score(instance: str) -> tuple[float, float]:
     with open(BASE_PATH / f"schedule_{instance}.json", "r") as f:
         schedule_dict = json.load(f)
     schedule = Schedule.from_dict(**schedule_dict)
@@ -83,7 +84,7 @@ def get_normal_robustness_score(instance: str):
     )
     robustness_score = robustness_measure(makespans, initial_makespan)
     print(f"Robustness score: {robustness_score}")
-    return robustness_score
+    return robustness_score, initial_makespan
 
 
 def run_collect_scores(
@@ -163,7 +164,7 @@ def run_robust_jssp(instance: str):
     plt.savefig(BASE_PATH / f"figures/{instance}_robust_schedule.png")
 
 
-def get_robust_robustness_score(instance: str):
+def get_robust_robustness_score(instance: str) -> tuple[float, float]:
     with open(BASE_PATH / f"robust_schedule_{instance}.json", "r") as f:
         schedule_dict = json.load(f)
     schedule = Schedule.from_dict(**schedule_dict)
@@ -177,7 +178,7 @@ def get_robust_robustness_score(instance: str):
     )
     robustness_score = robustness_measure(makespans, initial_makespan)
     print(f"Robustness score: {robustness_score}")
-    return robustness_score
+    return robustness_score, initial_makespan
 
 
 def make_paths():
@@ -189,12 +190,18 @@ def make_paths():
 
 
 if __name__ == "__main__":
+    scores = {}
     instance = "ft10"
     make_paths()
-    run_normal_jssp(instance)
-    get_normal_robustness_score(instance)
-    run_simulation(instance)
+    # run_normal_jssp(instance)
+    normal_score, makespan = get_normal_robustness_score(instance)
+    scores["normal_score"] = normal_score
+    scores["normal_makespan"] = makespan
+    # run_simulation(instance)
     run_collect_scores(instance)
     run_linear_regression(instance)
     run_robust_jssp(instance)
-    get_robust_robustness_score(instance)
+    robust_score, makespan = get_robust_robustness_score(instance)
+    scores["robust_score"] = robust_score
+    scores["robust_makespan"] = makespan
+    pp(scores)
