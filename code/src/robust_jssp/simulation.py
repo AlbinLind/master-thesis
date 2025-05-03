@@ -108,10 +108,10 @@ def process_sub_folder(
     folder: Path,
     position: int,
     *,
-    rho: float = 0.3,
+    rho: float = 0.4,
     alpha: float = 0.95,
     limit: int = 500,
-    n_simulations: int = 1_000,
+    n_simulations: int = 500,
 ):
     """Process the sub-folder and gather robustness scores."""
     assert folder.exists()
