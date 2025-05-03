@@ -160,7 +160,7 @@ def run_robust_jssp(instance: str):
     env.unwrapped.render("human")
     with open(f"robust_schedule_{instance}.json", "w") as f:
         json.dump(env.unwrapped.dispatcher.schedule.to_dict(), f)
-    plt.savefig(BASE_PATH / f"figures/{instance}_schedule.png")
+    plt.savefig(BASE_PATH / f"figures/{instance}_robust_schedule.png")
 
 
 def get_robust_robustness_score(instance: str):
@@ -180,8 +180,17 @@ def get_robust_robustness_score(instance: str):
     return robustness_score
 
 
+def make_paths():
+    (BASE_PATH / "models").mkdir(parents=True, exist_ok=True)
+    (BASE_PATH / "figures").mkdir(parents=True, exist_ok=True)
+    (BASE_PATH / "robustness_scores").mkdir(parents=True, exist_ok=True)
+    (BASE_PATH / "saved_schedules").mkdir(parents=True, exist_ok=True)
+    return
+
+
 if __name__ == "__main__":
     instance = "ft10"
+    make_paths()
     run_normal_jssp(instance)
     get_normal_robustness_score(instance)
     run_simulation(instance)
