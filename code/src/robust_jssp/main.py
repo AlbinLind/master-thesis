@@ -37,12 +37,12 @@ def run_normal_jssp(instance: str):
         verbose=1,
         policy_kwargs=policy_kwargs,
         gamma=1.0,
-        learning_rate=2e-5,
+        learning_rate=1e-3,
         n_epochs=12,
         clip_range=0.541,
         clip_range_vf=0.541,
     )
-    new_model.learn(total_timesteps=150_000)
+    new_model.learn(total_timesteps=100_000)
     new_model.save(BASE_PATH / f"models/{instance}_model")
     new_model = MaskablePPO.load(
         BASE_PATH / f"models/{instance}_model",
