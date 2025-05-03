@@ -1,0 +1,191 @@
+import json
+import pickle
+from pathlib import Path
+
+import gymnasium as gym
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+from job_shop_lib import Schedule
+from sb3_contrib import MaskablePPO
+from sklearn.linear_model import LinearRegression
+from sklearn.metrics import mean_squared_error
+from sklearn.model_selection import train_test_split
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import PolynomialFeatures
+from stable_baselines3.common.env_util import make_vec_env
+
+from robust_jssp.collect_robustness_scores import collect_scores
+from robust_jssp.generate_data import JssEnv
+from robust_jssp.simulation import process_parallel, robustness_measure, simulate
+from robust_jssp.robust_model import RobustJssEnv
+
+BASE_PATH = Path(__file__).parent.parent
+
+
+def run_normal_jssp(instance: str):
+    gym.register("master_thesis/JssEnv-v1", entry_point=JssEnv)
+    policy_kwargs = dict(net_arch=[319, 319])
+    new_model = MaskablePPO(
+        "MlpPolicy",
+        make_vec_env(
+            "master_thesis/JssEnv-v1",
+            env_kwargs=dict(instance_name=instance, base_path=BASE_PATH),
+            n_envs=8,
+        ),
+        verbose=1,
+        policy_kwargs=policy_kwargs,
+        gamma=1.0,
+        learning_rate=2e-5,
+        n_epochs=12,
+        clip_range=0.541,
+        clip_range_vf=0.541,
+    )
+    new_model.learn(total_timesteps=150_000)
+    new_model.save(BASE_PATH / f"models/{instance}_model")
+    new_model = MaskablePPO.load(
+        BASE_PATH / f"models/{instance}_model",
+        env=make_vec_env(
+            "master_thesis/JssEnv-v1",
+            env_kwargs=dict(instance_name=instance, base_path=BASE_PATH),
+            n_envs=8,
+        ),
+    )
+    env = gym.make("master_thesis/JssEnv-v1", instance_name=instance)
+    obs, _ = env.reset()
+    done = False
+    while not done:
+        action, _ = new_model.predict(
+            obs, deterministic=True, action_masks=env.unwrapped.action_masks()
+        )
+        obs, reward, done, _, _ = env.step(action)
+    env.unwrapped.render("human")
+    with open(BASE_PATH / f"schedule_{instance}.json", "w") as f:
+        json.dump(env.unwrapped.dispatcher.schedule.to_dict(), f)
+    plt.show()
+
+
+def run_simulation(instance: str):
+    process_parallel(instance, base_path=BASE_PATH)
+
+
+def get_normal_robustness_score(instance: str):
+    with open(BASE_PATH / f"schedule_{instance}.json", "r") as f:
+        schedule_dict = json.load(f)
+    schedule = Schedule.from_dict(**schedule_dict)
+    lower_duration = schedule.instance.durations_matrix_array * -0.3
+    upper_duration = schedule.instance.durations_matrix_array * 0.3
+    makespans, initial_makespan = simulate(
+        schedule,
+        lower_duration,
+        upper_duration,
+        n_simulations=100_000,
+    )
+    robustness_score = robustness_measure(makespans, initial_makespan)
+    print(f"Robustness score: {robustness_score}")
+    return robustness_score
+
+
+def run_collect_scores(
+    instance: str,
+):
+    """Collect the robustness scores for the given instance."""
+    save_path = BASE_PATH / "robustness_scores" / f"{instance}_robustness_scores.csv"
+    collect_scores(instance, save_data_path=save_path)
+
+
+def run_linear_regression(
+    instance: str,
+):
+    save_path = BASE_PATH / "robustness_scores" / f"{instance}_robustness_scores.csv"
+    df = pd.read_csv(save_path)
+    X = df.drop(columns=["robustness_score"])
+    # Convert to percentage from 0-1 scale
+    y = df["robustness_score"] * 100
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.2, random_state=23890
+    )
+
+    model = Pipeline(
+        steps=[("pf", PolynomialFeatures(degree=4)), ("lr", LinearRegression())]
+    )
+    model.fit(X_train, y_train)
+    y_pred = model.predict(X_test)
+    mse = mean_squared_error(y_test, y_pred)
+    print(f"Mean Squared Error: {mse}")
+    print(np.round(model.named_steps["lr"].coef_, 1))
+
+    # Save the model
+    with open(BASE_PATH / f"models/lr_model_{instance}.pkl", "wb") as f:
+        pickle.dump(model, f)
+    return
+
+
+def run_robust_jssp(instance: str):
+    gym.register("master_thesis/JssEnvRobust-v1", entry_point=RobustJssEnv)
+    policy_kwargs = dict(net_arch=[319, 319])
+    new_model = MaskablePPO(
+        "MlpPolicy",
+        make_vec_env(
+            "master_thesis/JssEnvRobust-v1",
+            env_kwargs=dict(instance_name=instance, base_path=BASE_PATH),
+            n_envs=8,
+        ),
+        verbose=1,
+        policy_kwargs=policy_kwargs,
+        gamma=1.0,
+        learning_rate=2e-5,
+        n_epochs=12,
+        clip_range=0.541,
+        clip_range_vf=0.541,
+    )
+    new_model.learn(total_timesteps=150_000)
+    new_model.save(BASE_PATH / f"models/{instance}_robust_model")
+    new_model = MaskablePPO.load(
+        BASE_PATH / f"models/{instance}_robust_model",
+        env=make_vec_env(
+            "master_thesis/JssEnvRobust-v1",
+            env_kwargs=dict(instance_name=instance, base_path=BASE_PATH),
+            n_envs=8,
+        ),
+    )
+    env = gym.make("master_thesis/JssEnvRobust-v1", instance_name=instance)
+    obs, _ = env.reset()
+    done = False
+    while not done:
+        action, _ = new_model.predict(
+            obs, deterministic=True, action_masks=env.unwrapped.action_masks()
+        )
+        obs, reward, done, _, _ = env.step(action)
+    env.unwrapped.render("human")
+    with open(f"robust_schedule_{instance}.json", "w") as f:
+        json.dump(env.unwrapped.dispatcher.schedule.to_dict(), f)
+    plt.show()
+
+
+def get_robust_robustness_score(instance: str):
+    with open(BASE_PATH / f"robust_schedule_{instance}.json", "r") as f:
+        schedule_dict = json.load(f)
+    schedule = Schedule.from_dict(**schedule_dict)
+    lower_duration = schedule.instance.durations_matrix_array * -0.3
+    upper_duration = schedule.instance.durations_matrix_array * 0.3
+    makespans, initial_makespan = simulate(
+        schedule,
+        lower_duration,
+        upper_duration,
+        n_simulations=100_000,
+    )
+    robustness_score = robustness_measure(makespans, initial_makespan)
+    print(f"Robustness score: {robustness_score}")
+    return robustness_score
+
+
+if __name__ == "__main__":
+    instance = "ft10"
+    run_normal_jssp(instance)
+    get_normal_robustness_score(instance)
+    run_simulation(instance)
+    run_collect_scores(instance)
+    run_linear_regression(instance)
+    run_robust_jssp(instance)
+    get_robust_robustness_score(instance)

@@ -812,7 +812,7 @@ wheels = [
 [[package]]
 name = "master-thesis"
 version = "0.1.0"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
     { name = "job-shop-lib" },
     { name = "marimo" },

@@ -110,7 +110,7 @@ def process_sub_folder(
     *,
     rho: float = 0.3,
     alpha: float = 0.95,
-    limit: int = 1_000_000,
+    limit: int = 5_000,
     n_simulations: int = 1_000,
 ):
     """Process the sub-folder and gather robustness scores."""
@@ -128,9 +128,12 @@ def process_sub_folder(
     upper_duration = deepcopy(_first_schedule.instance.durations_matrix_array * rho)
 
     for schedule_path in tqdm(
-        instance_schedule_paths, position=position % 8 + 1, desc=f"Processing {folder.name}", leave=False
+        instance_schedule_paths,
+        position=position % 8 + 1,
+        desc=f"Processing {folder.name}",
+        leave=False,
     ):
-    # for schedule_path in instance_schedule_paths:
+        # for schedule_path in instance_schedule_paths:
         schedule = load_schedule(schedule_path)
         if schedule.metadata.get("robustness_score") is not None:
             continue
@@ -150,13 +153,22 @@ def process_sub_folder(
 
 def process_parallel(
     instance: str,
+    base_path: Path,
 ):
-    schedule_base_path = Path(f"./saved_schedules/{instance}/")
+    schedule_base_path = base_path / f"saved_schedules/{instance}/"
     assert schedule_base_path.exists()
     subfolders = [f for f in schedule_base_path.iterdir() if f.is_dir()]
     with ProcessPoolExecutor() as executor:
         # list(executor.map(process_sub_folder, subfolders, range(len(subfolders))))
-        list(tqdm(executor.map(process_sub_folder, subfolders, range(len(subfolders))), total=len(subfolders), desc="Processing folders", position=0, leave=True))
+        list(
+            tqdm(
+                executor.map(process_sub_folder, subfolders, range(len(subfolders))),
+                total=len(subfolders),
+                desc="Processing folders",
+                position=0,
+                leave=True,
+            )
+        )
 
 
 def gather_robustness_scores(

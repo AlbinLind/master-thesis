@@ -1,9 +1,9 @@
 import bisect
 import datetime
 import json
+import uuid
 from pathlib import Path
 from typing import Any, override
-import uuid
 
 import gymnasium as gym
 import matplotlib.pyplot as plt
@@ -142,9 +142,9 @@ def compute_total_float(G: nx.DiGraph) -> float:
 
 
 class JssEnv(gym.Env):
-    save_path_base = Path(__file__).parent / "saved_schedules"
+    save_path_base = Path(__file__).parent.parent.parent / "saved_schedules"
 
-    def __init__(self, instance_name: str, save_finished_schedules: bool = False):
+    def __init__(self, instance_name: str, save_finished_schedules: bool = False, base_path: Path | None = None):
         """
         This environment model the job shop scheduling problem as a single agent problem:
 
@@ -160,6 +160,8 @@ class JssEnv(gym.Env):
         -
         :param env_config: Ray dictionary of config parameter
         """
+        if base_path is not None:
+            JssEnv.save_path_base = base_path / "saved_schedules"
         # initial values for variables used for instance
         self.jobs = 0
         self.machines = 0
