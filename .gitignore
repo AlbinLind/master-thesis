@@ -171,3 +171,5 @@ cython_debug/
 
 *.json
 *.zip
+*.csv
+*.pkl
