@@ -147,8 +147,8 @@ def compute_total_float(G: nx.DiGraph) -> float:
     return total_float
 
 
-class JssEnv(gym.Env):
-    save_path_base = Path(__file__).parent / "saved_schedules"
+class RobustJssEnv(gym.Env):
+    save_path_base = Path(__file__).parent.parent.parent / "saved_schedules"
 
     def __init__(self, instance_name: str, save_finished_schedules: bool = False):
         """
@@ -578,10 +578,10 @@ class JssEnv(gym.Env):
             self.last_solution = self.solution
             self._add_surrogate_measures()
             to_save = self.dispatcher.schedule.to_dict()
-            JssEnv.save_path_base.mkdir(parents=True, exist_ok=True)
+            RobustJssEnv.save_path_base.mkdir(parents=True, exist_ok=True)
             save_name = str(uuid.uuid4()) + ".json"
             save_path = (
-                JssEnv.save_path_base
+                RobustJssEnv.save_path_base
                 / self.dispatcher.instance.name
                 / save_name[:2]
                 / save_name[2:]
@@ -620,7 +620,7 @@ class JssEnv(gym.Env):
 
 
 if __name__ == "__main__":
-    gym.register("master_thesis/JssEnvRobust-v1", entry_point=JssEnv)
+    gym.register("master_thesis/JssEnvRobust-v1", entry_point=RobustJssEnv)
     eval = "la01"
     policy_kwargs = dict(net_arch=[319, 319])
     new_model = MaskablePPO(
