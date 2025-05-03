@@ -556,7 +556,7 @@ class RobustJssEnv(gym.Env):
     @property
     def reward_model(self) -> Pipeline:
         if not hasattr(self, "_reward_model"):
-            with open(f"model_{self.instance.name}.pkl", "rb") as f:
+            with open(self.save_path_base.parent / f"models/lr_model_{self.instance.name}.pkl", "rb") as f:
                 self._reward_model = pickle.load(f)
         return self._reward_model
 
