@@ -159,7 +159,7 @@ def run_robust_jssp(instance: str):
         )
         obs, reward, done, _, _ = env.step(action)
     env.unwrapped.render("human")
-    with open(f"robust_schedule_{instance}.json", "w") as f:
+    with open(BASE_PATH / f"robust_schedule_{instance}.json", "w") as f:
         json.dump(env.unwrapped.dispatcher.schedule.to_dict(), f)
     plt.savefig(BASE_PATH / f"figures/{instance}_robust_schedule.png")
 
@@ -191,7 +191,7 @@ def make_paths():
 
 if __name__ == "__main__":
     scores = {}
-    instance = "ft10"
+    instance = "ft06"
     make_paths()
     run_normal_jssp(instance)
     normal_score, makespan = get_normal_robustness_score(instance)
