@@ -20,7 +20,7 @@ from robust_jssp.generate_data import JssEnv
 from robust_jssp.simulation import process_parallel, robustness_measure, simulate
 from robust_jssp.robust_model import RobustJssEnv
 
-BASE_PATH = Path(__file__).parent.parent
+BASE_PATH = Path(__file__).parent.parent.parent
 
 
 def run_normal_jssp(instance: str):
@@ -62,7 +62,7 @@ def run_normal_jssp(instance: str):
     env.unwrapped.render("human")
     with open(BASE_PATH / f"schedule_{instance}.json", "w") as f:
         json.dump(env.unwrapped.dispatcher.schedule.to_dict(), f)
-    plt.show()
+    plt.savefig(BASE_PATH / f"figures/{instance}_schedule.png")
 
 
 def run_simulation(instance: str):
@@ -160,7 +160,7 @@ def run_robust_jssp(instance: str):
     env.unwrapped.render("human")
     with open(f"robust_schedule_{instance}.json", "w") as f:
         json.dump(env.unwrapped.dispatcher.schedule.to_dict(), f)
-    plt.show()
+    plt.savefig(BASE_PATH / f"figures/{instance}_schedule.png")
 
 
 def get_robust_robustness_score(instance: str):
