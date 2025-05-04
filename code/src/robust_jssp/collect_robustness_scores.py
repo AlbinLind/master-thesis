@@ -1,10 +1,10 @@
 import itertools
-import pandas as pd
 import json
 from pathlib import Path
 from typing import Generator
 
-from simulation import robustness_measure
+import matplotlib.pyplot as plt
+import pandas as pd
 
 
 # TODO: this code is duplicated in simulation.py
@@ -76,9 +76,12 @@ def collect_scores(
     df = pd.DataFrame(x, columns=columns)
     df[dependent_column] = y
     df.to_csv(save_data_path, index=False)
+    return df
 
 
 if __name__ == "__main__":
     instance = "ft06"
     save_path = Path("./robustness_scores/") / f"{instance}_robustness_scores.csv"
-    collect_scores(instance, save_data_path=save_path)
+    df = collect_scores(instance, save_data_path=save_path)
+    plt.hist(df["robustness_score"], bins=100)
+    plt.show()
