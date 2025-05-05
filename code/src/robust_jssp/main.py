@@ -10,6 +10,7 @@ import pandas as pd
 from job_shop_lib import Schedule
 from sb3_contrib import MaskablePPO
 from sklearn.linear_model import LinearRegression
+from sklearn.ensemble import AdaBoostRegressor, BaggingRegressor
 from sklearn.metrics import mean_squared_error
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
@@ -42,7 +43,7 @@ def run_normal_jssp(instance: str):
         clip_range=0.541,
         clip_range_vf=0.541,
     )
-    new_model.learn(total_timesteps=100_000)
+    new_model.learn(total_timesteps=32_000)
     new_model.save(BASE_PATH / f"models/{instance}_model")
     new_model = MaskablePPO.load(
         BASE_PATH / f"models/{instance}_model",
@@ -101,8 +102,7 @@ def run_linear_regression(
     save_path = BASE_PATH / "robustness_scores" / f"{instance}_robustness_scores.csv"
     df = pd.read_csv(save_path)
     X = df.drop(columns=["robustness_score"])
-    # Convert to percentage from 0-1 scale
-    y = df["robustness_score"] * 100
+    y = 1.0 / df["robustness_score"]
     X_train, X_test, y_train, y_test = train_test_split(
         X, y, test_size=0.2, random_state=23890
     )
@@ -114,7 +114,7 @@ def run_linear_regression(
     y_pred = model.predict(X_test)
     mse = mean_squared_error(y_test, y_pred)
     print(f"Mean Squared Error: {mse}")
-    print(np.round(model.named_steps["lr"].coef_, 1))
+    # print(np.round(model.named_steps["lr"].coef_, 1))
 
     # Save the model
     with open(BASE_PATH / f"models/lr_model_{instance}.pkl", "wb") as f:
@@ -191,7 +191,7 @@ def make_paths():
 
 if __name__ == "__main__":
     scores = {}
-    instance = "ft06"
+    instance = "la05"
     make_paths()
     run_normal_jssp(instance)
     normal_score, makespan = get_normal_robustness_score(instance)
