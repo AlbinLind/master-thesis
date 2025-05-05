@@ -437,12 +437,9 @@ class RobustJssEnv(gym.Env):
         ).reshape(1, -1)
         warnings.filterwarnings("ignore", category=UserWarning)
         pred = self.reward_model.predict(surrogate_measures)
-        scaled_pred = pred[0] / 100.0
-        # scaled_pred = np.clip(pred[0] / 100.0, 0.0, 1.0)
+        scaled_pred = 1.0 / pred[0]
         diff = scaled_pred - self.last_pred
-        # if self.last_pred > 0:
-        #     diff /= self.last_pred
-        # self.last_pred = scaled_pred
+        self.last_pred = scaled_pred
 
         # we then need to scale the reward
         # scaled_reward = self._reward_scaler(reward)
@@ -556,7 +553,11 @@ class RobustJssEnv(gym.Env):
     @property
     def reward_model(self) -> Pipeline:
         if not hasattr(self, "_reward_model"):
-            with open(self.save_path_base.parent / f"models/lr_model_{self.instance.name}.pkl", "rb") as f:
+            with open(
+                self.save_path_base.parent
+                / f"models/lr_model_{self.instance.name}.pkl",
+                "rb",
+            ) as f:
                 self._reward_model = pickle.load(f)
         return self._reward_model
 
