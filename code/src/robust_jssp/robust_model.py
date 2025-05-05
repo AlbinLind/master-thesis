@@ -150,7 +150,12 @@ def compute_total_float(G: nx.DiGraph) -> float:
 class RobustJssEnv(gym.Env):
     save_path_base = Path(__file__).parent.parent.parent / "saved_schedules"
 
-    def __init__(self, instance_name: str, save_finished_schedules: bool = False, base_path: Path | None = None):
+    def __init__(
+        self,
+        instance_name: str,
+        save_finished_schedules: bool = False,
+        base_path: Path | None = None,
+    ):
         """
         This environment model the job shop scheduling problem as a single agent problem:
 
