@@ -144,7 +144,12 @@ def compute_total_float(G: nx.DiGraph) -> float:
 class JssEnv(gym.Env):
     save_path_base = Path(__file__).parent.parent.parent / "saved_schedules"
 
-    def __init__(self, instance_name: str, save_finished_schedules: bool = False, base_path: Path | None = None):
+    def __init__(
+        self,
+        instance_name: str,
+        save_finished_schedules: bool = False,
+        base_path: Path | None = None,
+    ):
         """
         This environment model the job shop scheduling problem as a single agent problem:
 
@@ -209,6 +214,7 @@ class JssEnv(gym.Env):
                 )
 
         self.max_time_jobs = max(self.jobs_length)
+        self.jobs_assigned = 0
         # check the parsed data are correct
         assert self.max_time_op > 0
         assert self.max_time_jobs > 0
@@ -246,6 +252,7 @@ class JssEnv(gym.Env):
         self.next_jobs = list()
         self.nb_legal_actions = self.jobs
         self.nb_machine_legal = 0
+        self.jobs_assigned = 0
         # represent all the legal actions
         self.legal_actions = np.ones(self.jobs + 1, dtype=bool)
         self.legal_actions[self.jobs] = False
@@ -393,6 +400,7 @@ class JssEnv(gym.Env):
         reward = 0.0
         next_op = self.dispatcher.next_operation(action)
         self.dispatcher.dispatch(next_op)
+        self.jobs_assigned += 1
         current_time_step_job = self.todo_time_step_job[action]
         machine_needed = self.needed_machine_jobs[action]
         time_needed = self.instance_matrix[action][current_time_step_job][1]
@@ -546,14 +554,13 @@ class JssEnv(gym.Env):
         with open(save_path, "w") as f:
             json.dump(to_save, f, indent=4)
 
-
     def _is_done(self):
         if self.nb_legal_actions == 0:
             self.last_time_step = self.current_time_step
             self.last_solution = self.solution
-            self.save_to_json()
             return True
-        if np.random.rand() < 0.3:
+        probability_threshold = (self.jobs_assigned / self.instance.num_operations) * 0.5
+        if np.random.rand() < 1 - probability_threshold:
             self.save_to_json()
         return False
 
@@ -618,6 +625,6 @@ if __name__ == "__main__":
         )
         obs, reward, done, _, _ = env.step(action)
     env.unwrapped.render("human")
-    with open(f"schedule_{eval}.json", "w") as f: 
+    with open(f"schedule_{eval}.json", "w") as f:
         json.dump(env.unwrapped.dispatcher.schedule.to_dict(), f)
     plt.show()
