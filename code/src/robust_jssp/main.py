@@ -112,7 +112,7 @@ def run_linear_regression(
     )
     model.fit(X_train, y_train)
     y_pred = model.predict(X_test)
-    mse = mean_squared_error(y_test, y_pred)
+    mse = mean_squared_error(1.0 / y_test, 1.0 / y_pred)
     print(f"Mean Squared Error: {mse}")
     # print(np.round(model.named_steps["lr"].coef_, 1))
 
