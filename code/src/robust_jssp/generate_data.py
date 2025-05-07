@@ -329,6 +329,7 @@ class JssEnv(gym.Env):
         )
 
     def _reward_scaler(self, reward):
+        return 0.0
         return reward / self.max_time_op
 
     def increase_time_step(self):
