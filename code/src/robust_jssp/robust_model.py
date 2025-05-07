@@ -3,6 +3,7 @@ import datetime
 import json
 import pickle
 import uuid
+import warnings
 from pathlib import Path
 from typing import Any, override
 
@@ -22,8 +23,7 @@ from sb3_contrib import MaskablePPO
 from sklearn.pipeline import Pipeline
 from stable_baselines3.common.env_util import make_vec_env
 
-import warnings
-
+from robust_jssp.simulation import robustness_measure, simulate
 from robust_jssp.surrogate_measures import (
     average_free_slack,
     average_ratio,
@@ -139,6 +139,7 @@ class RobustJssEnv(gym.Env):
     def reset(self, seed: int | None = None, options: dict | None = None):  # type: ignore[override]
         self.dispatcher = Dispatcher(instance=self.instance)
         self.current_time_step = 0
+        self.last_pred = 0
         self.next_time_step = list()
         self.next_jobs = list()
         self.nb_legal_actions = self.jobs
@@ -201,15 +202,15 @@ class RobustJssEnv(gym.Env):
                                         min_non_final, time_needed_legal
                                     )
                                     non_final_job.append(job)
-                    if len(non_final_job) > 0:
-                        for job in final_job:
-                            current_time_step_final = self.todo_time_step_job[job]
-                            time_needed_legal = self.instance_matrix[job][
-                                current_time_step_final
-                            ][1]
-                            if time_needed_legal > min_non_final:
-                                self.legal_actions[job] = False
-                                self.nb_legal_actions -= 1
+                    # if len(non_final_job) > 0:
+                    #     for job in final_job:
+                    #         current_time_step_final = self.todo_time_step_job[job]
+                    #         time_needed_legal = self.instance_matrix[job][
+                    #             current_time_step_final
+                    #         ][1]
+                    #         if time_needed_legal > min_non_final:
+                    #             self.legal_actions[job] = False
+                    #             self.nb_legal_actions -= 1
 
     def _check_no_op(self):
         self.legal_actions[self.jobs] = False
@@ -332,14 +333,14 @@ class RobustJssEnv(gym.Env):
         #         self.dispatcher.schedule,
         #         -self.instance.durations_matrix_array * 0.3,
         #         self.instance.durations_matrix_array * 0.3,
-        #         n_simulations=100,
+        #         n_simulations=10000,
         #     )
         # )
         # scaled_pred = actual_robustness
 
         pred = self.reward_model.predict(surrogate_measures)
-        # scaled_pred = 1.0 / pred[0]
-        scaled_pred = pred[0]
+        scaled_pred = 1.0 / pred[0]
+        scaled_pred = np.clip(scaled_pred, -1.0, 1.0)
         # print(f"Actual {actual_robustness} vs. Predicted {scaled_pred}")
 
         diff = scaled_pred - self.last_pred
