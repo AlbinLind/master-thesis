@@ -1,4 +1,5 @@
 import json
+import pandas as pd
 import pickle
 from pathlib import Path
 from pprint import pp
@@ -26,7 +27,7 @@ BASE_PATH = Path(__file__).parent.parent.parent
 
 
 def run_normal_jssp(instance: str):
-    gym.register("master_thesis/JssEnv-v1", entry_point=JssEnv)
+    gym.register("master_thesis/JssEnv-v1", entry_point=JssEnv) # type: ignore[wrong-arg]
     policy_kwargs = dict(net_arch=[319, 319])
     new_model = MaskablePPO(
         "MlpPolicy",
@@ -38,12 +39,12 @@ def run_normal_jssp(instance: str):
         verbose=1,
         policy_kwargs=policy_kwargs,
         gamma=1.0,
-        learning_rate=1e-3,
+        learning_rate=2,
         n_epochs=12,
         clip_range=0.541,
         clip_range_vf=0.541,
     )
-    new_model.learn(total_timesteps=32_000)
+    new_model.learn(total_timesteps=50_000)
     new_model.save(BASE_PATH / f"models/{instance}_model")
     new_model = MaskablePPO.load(
         BASE_PATH / f"models/{instance}_model",
@@ -90,10 +91,25 @@ def get_normal_robustness_score(instance: str) -> tuple[float, float]:
 
 def run_collect_scores(
     instance: str,
+    use_all: bool = False,
 ):
     """Collect the robustness scores for the given instance."""
     save_path = BASE_PATH / "robustness_scores" / f"{instance}_robustness_scores.csv"
-    collect_scores(instance, save_data_path=save_path)
+    if use_all:
+        schedule_paths = BASE_PATH / "saved_schedules"
+        df = pd.DataFrame()
+        for path in schedule_paths.iterdir():
+            if path.is_dir():
+                collected_df = collect_scores(
+                    path.name,
+                    save_data_path=save_path,
+                    limit=1_000_000,
+                )
+                if len(df) == 0:
+                    df = pd.concat([df, collected_df], ignore_index=True)
+        df.to_csv(save_path, index=False)
+    else:
+        collect_scores(instance, save_data_path=save_path)
 
 
 def run_linear_regression(
@@ -112,6 +128,13 @@ def run_linear_regression(
     )
     model.fit(X_train, y_train)
     y_pred = model.predict(X_test)
+    # plt.scatter(1.0/y_test, 1.0/y_pred)
+    # plt.xlabel("True Robustness Score")
+    # plt.ylabel("Predicted Robustness Score")
+    # plt.title("True vs Predicted Robustness Score")
+    # # Add a diagonal line
+    # plt.plot([0, 1], [0, 1], "r--")
+    # plt.show()
     mse = mean_squared_error(1.0 / y_test, 1.0 / y_pred)
     print(f"Mean Squared Error: {mse}")
     # print(np.round(model.named_steps["lr"].coef_, 1))
@@ -140,7 +163,7 @@ def run_robust_jssp(instance: str):
         clip_range=0.541,
         clip_range_vf=0.541,
     )
-    new_model.learn(total_timesteps=150_000)
+    new_model.learn(total_timesteps=300_000)
     new_model.save(BASE_PATH / f"models/{instance}_robust_model")
     new_model = MaskablePPO.load(
         BASE_PATH / f"models/{instance}_robust_model",
@@ -191,14 +214,14 @@ def make_paths():
 
 if __name__ == "__main__":
     scores = {}
-    instance = "la05"
+    instance = "ft06"
     make_paths()
-    run_normal_jssp(instance)
-    normal_score, makespan = get_normal_robustness_score(instance)
-    scores["normal_score"] = normal_score
-    scores["normal_makespan"] = makespan
-    run_simulation(instance)
-    run_collect_scores(instance)
+    # run_normal_jssp(instance)
+    # normal_score, makespan = get_normal_robustness_score(instance)
+    # scores["normal_score"] = normal_score
+    # scores["normal_makespan"] = makespan
+    # run_simulation(instance)
+    run_collect_scores(instance, use_all=False)
     run_linear_regression(instance)
     run_robust_jssp(instance)
     robust_score, makespan = get_robust_robustness_score(instance)

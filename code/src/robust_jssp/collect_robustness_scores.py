@@ -1,37 +1,9 @@
-import itertools
-import numpy as np
 import json
 from pathlib import Path
-from typing import Generator
 
 import matplotlib.pyplot as plt
 import pandas as pd
-
-
-# TODO: this code is duplicated in simulation.py
-# refactor into util file
-def find_saved_schedules(
-    instance_saved_schedule_path: Path, *, limit: int = 10
-) -> list[Path]:
-    """Find all saved schedules in the given directory.
-
-    The path should be the base path of the saved schedule
-    """
-    if not instance_saved_schedule_path.exists():
-        return []
-    schedule_paths = []
-    for folder in instance_saved_schedule_path.iterdir():
-        if len(schedule_paths) >= limit:
-            break
-        if not folder.is_dir():
-            continue
-        files: Generator[Path, None, None] = folder.glob("*.json")
-        # Use itertools.islice to limit the number of files
-        schedule_paths.extend(
-            itertools.takewhile(lambda x: len(schedule_paths) < limit, files)
-        )
-
-    return schedule_paths
+from robust_jssp.file_helpers import find_saved_schedules
 
 
 def collect_scores(
@@ -81,8 +53,8 @@ def collect_scores(
 
 
 if __name__ == "__main__":
-    instance = "la05"
+    instance = "ft06"
     save_path = Path("./robustness_scores/") / f"{instance}_robustness_scores.csv"
     df = collect_scores(instance, save_data_path=save_path)
-    plt.hist((1.0 / df["robustness_score"]), bins=100)
+    plt.hist((1.0 * df["robustness_score"]), bins=100)
     plt.show()
