@@ -56,5 +56,5 @@ if __name__ == "__main__":
     instance = "ft06"
     save_path = Path("./robustness_scores/") / f"{instance}_robustness_scores.csv"
     df = collect_scores(instance, save_data_path=save_path)
-    plt.hist((1.0 * df["robustness_score"]), bins=100)
+    plt.hist((1.0 / df["robustness_score"]), bins=100)
     plt.show()

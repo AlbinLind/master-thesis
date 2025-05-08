@@ -25,46 +25,49 @@ from robust_jssp.robust_model import RobustJssEnv
 BASE_PATH = Path(__file__).parent.parent.parent
 
 
-def run_normal_jssp(instance: str):
-    gym.register("master_thesis/JssEnv-v1", entry_point=JssEnv) # type: ignore[wrong-arg]
+def run_normal_jssp(instance: str, explore: bool):
+    gym.register("master_thesis/JssEnv-v1", entry_point=JssEnv)  # type: ignore[wrong-arg]
     policy_kwargs = dict(net_arch=[319, 319])
     new_model = MaskablePPO(
         "MlpPolicy",
         make_vec_env(
             "master_thesis/JssEnv-v1",
-            env_kwargs=dict(instance_name=instance, base_path=BASE_PATH),
+            env_kwargs=dict(
+                instance_name=instance, base_path=BASE_PATH, random=explore
+            ),
             n_envs=8,
         ),
         verbose=1,
         policy_kwargs=policy_kwargs,
         gamma=1.0,
-        learning_rate=2,
+        learning_rate=5e-4,
         n_epochs=12,
         clip_range=0.541,
         clip_range_vf=0.541,
     )
-    new_model.learn(total_timesteps=50_000)
-    new_model.save(BASE_PATH / f"models/{instance}_model")
-    new_model = MaskablePPO.load(
-        BASE_PATH / f"models/{instance}_model",
-        env=make_vec_env(
-            "master_thesis/JssEnv-v1",
-            env_kwargs=dict(instance_name=instance, base_path=BASE_PATH),
-            n_envs=8,
-        ),
-    )
-    env = gym.make("master_thesis/JssEnv-v1", instance_name=instance)
-    obs, _ = env.reset()
-    done = False
-    while not done:
-        action, _ = new_model.predict(
-            obs, deterministic=True, action_masks=env.unwrapped.action_masks()
+    new_model.learn(total_timesteps=100_000)
+    if not explore:
+        new_model.save(BASE_PATH / f"models/{instance}_model")
+        new_model = MaskablePPO.load(
+            BASE_PATH / f"models/{instance}_model",
+            env=make_vec_env(
+                "master_thesis/JssEnv-v1",
+                env_kwargs=dict(instance_name=instance, base_path=BASE_PATH),
+                n_envs=8,
+            ),
         )
-        obs, reward, done, _, _ = env.step(action)
-    env.unwrapped.render("human")
-    with open(BASE_PATH / f"schedule_{instance}.json", "w") as f:
-        json.dump(env.unwrapped.dispatcher.schedule.to_dict(), f)
-    plt.savefig(BASE_PATH / f"figures/{instance}_schedule.png")
+        env = gym.make("master_thesis/JssEnv-v1", instance_name=instance)
+        obs, _ = env.reset()
+        done = False
+        while not done:
+            action, _ = new_model.predict(
+                obs, deterministic=True, action_masks=env.unwrapped.action_masks()
+            )
+            obs, reward, done, _, _ = env.step(action)
+        env.unwrapped.render("human")
+        with open(BASE_PATH / f"schedule_{instance}.json", "w") as f:
+            json.dump(env.unwrapped.dispatcher.schedule.to_dict(), f)
+        plt.savefig(BASE_PATH / f"figures/{instance}_schedule.png")
 
 
 def run_simulation(instance: str):
@@ -127,7 +130,7 @@ def run_linear_regression(
     )
     model.fit(X_train, y_train)
     y_pred = model.predict(X_test)
-    # plt.scatter(1.0/y_test, 1.0/y_pred)
+    # plt.scatter(1.0 / y_test, 1.0 / y_pred)
     # plt.xlabel("True Robustness Score")
     # plt.ylabel("Predicted Robustness Score")
     # plt.title("True vs Predicted Robustness Score")
@@ -215,8 +218,9 @@ if __name__ == "__main__":
     scores = {}
     instance = "ft06"
     make_paths()
-    run_normal_jssp(instance)
+    run_normal_jssp(instance, explore=False)
     normal_score, makespan = get_normal_robustness_score(instance)
+    run_normal_jssp(instance, explore=True)
     scores["normal_score"] = normal_score
     scores["normal_makespan"] = makespan
     run_simulation(instance)

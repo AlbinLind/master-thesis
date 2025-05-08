@@ -10,7 +10,7 @@ from typing import Any, override
 import gymnasium as gym
 import matplotlib.pyplot as plt
 import numpy as np
-from job_shop_lib import Operation
+from job_shop_lib import JobShopInstance, Operation, ScheduledOperation
 from job_shop_lib.benchmarking import load_benchmark_instance
 from job_shop_lib.dispatching import (
     Dispatcher,
@@ -31,6 +31,25 @@ from robust_jssp.surrogate_measures import (
     get_average_float_index,
 )
 
+
+class CustomDispatcher(Dispatcher):
+    @override
+    def dispatch(self, operation: Operation, machine_id: int | None = None, min_time: int | None = None) -> None:
+        if not self.is_operation_ready(operation):
+            raise ValueError(
+                f"Operation {operation} is not ready to be dispatched on machine {machine_id}"
+            )
+        if machine_id is None:
+            machine_id = operation.machine_id
+
+        start_time = self.start_time(operation, machine_id)
+        if min_time is not None:
+            start_time = max(start_time, min_time)
+        scheduled_operation = ScheduledOperation(
+            operation, start_time, machine_id,
+        )
+        self.schedule.add(scheduled_operation)
+        self._update_tracking_attributes(scheduled_operation)
 
 class RobustJssEnv(gym.Env):
     save_path_base = Path(__file__).parent.parent.parent / "saved_schedules"
@@ -87,8 +106,18 @@ class RobustJssEnv(gym.Env):
         # initial values for variables used for representation
         self.start_timestamp = datetime.datetime.now().timestamp()
         self.sum_op = 0
-        self.instance = load_benchmark_instance(instance_name)
-        self.dispatcher = Dispatcher(instance=self.instance)
+        if instance_name == "test01":
+            self.instance = JobShopInstance(
+                name="test01",
+                jobs=[
+                    [Operation(0, 10), Operation(1, 5), Operation(2, 10)],
+                    [Operation(2, 10), Operation(1, 5), Operation(0, 10)],
+                    [Operation(1, 7), Operation(2, 10), Operation(0, 2)],
+                ],
+            )
+        else:
+            self.instance = load_benchmark_instance(instance_name)
+        self.dispatcher = CustomDispatcher(instance=self.instance)
         self.jobs = self.instance.num_jobs
         self.machines = self.instance.num_machines
         self.instance_matrix = np.zeros((self.jobs, self.machines), dtype=(int, 2))
@@ -112,7 +141,7 @@ class RobustJssEnv(gym.Env):
         assert self.machines > 1, "We need at least 2 machines"
         assert self.instance_matrix is not None
         # allocate a job + one to wait
-        self.action_space = gym.spaces.Discrete(self.jobs)
+        self.action_space = gym.spaces.Discrete(self.jobs + 1)
         """
         matrix with the following attributes for each job:
             -Legal job
@@ -133,11 +162,11 @@ class RobustJssEnv(gym.Env):
         return self.state
 
     def get_legal_actions(self):
-        return self.legal_actions[: self.jobs]
+        return self.legal_actions  # [: self.jobs]
 
     @override
     def reset(self, seed: int | None = None, options: dict | None = None):  # type: ignore[override]
-        self.dispatcher = Dispatcher(instance=self.instance)
+        self.dispatcher = CustomDispatcher(instance=self.instance)
         self.current_time_step = 0
         self.last_pred = 0
         self.next_time_step = list()
@@ -287,10 +316,55 @@ class RobustJssEnv(gym.Env):
                             time_needed += self.instance_matrix[job][time_step][1]
                             time_step += 1
 
+    def get_function(self, action: int):
+        if action == self.jobs:
+
+            def no_op(self_, operation, machine_id):
+                return max(
+                    self.current_time_step,
+                    self_._machine_next_available_time[machine_id],
+                    self_._job_next_available_time[operation.job_id],
+                )
+
+            return no_op
+        else:
+
+            def allocate_job(self_, operation, machine_id):
+                return max(
+                    self.current_time_step,
+                    self_._machine_next_available_time[machine_id],
+                    self_._job_next_available_time[operation.job_id],
+                )
+
+            return allocate_job
+
     def step(self, action: int):
         reward = 0.0
+        if action == self.jobs:
+            self.nb_machine_legal = 0
+            self.nb_legal_actions = 0
+            for job in range(self.jobs):
+                if self.legal_actions[job]:
+                    self.legal_actions[job] = False
+                    needed_machine = self.needed_machine_jobs[job]
+                    self.machine_legal[needed_machine] = False
+                    self.illegal_actions[needed_machine][job] = True
+                    self.action_illegal_no_op[job] = True
+            while self.nb_machine_legal == 0:
+                reward -= self.increase_time_step()
+            scaled_reward = self._reward_scaler(reward)
+            self._prioritization_non_final()
+            self._check_no_op()
+            return (
+                self._get_current_state_representation(),
+                0.0,
+                self._is_done(),
+                False,
+                {},
+            )
+
         next_op = self.dispatcher.next_operation(action)
-        self.dispatcher.dispatch(next_op)
+        self.dispatcher.dispatch(next_op, min_time=self.current_time_step)
         current_time_step_job = self.todo_time_step_job[action]
         machine_needed = self.needed_machine_jobs[action]
         time_needed = self.instance_matrix[action][current_time_step_job][1]
@@ -343,7 +417,12 @@ class RobustJssEnv(gym.Env):
         scaled_pred = np.clip(scaled_pred, -1.0, 1.0)
         # print(f"Actual {actual_robustness} vs. Predicted {scaled_pred}")
 
+        if self.last_pred == 0:
+            self.last_pred = scaled_pred
+
         diff = scaled_pred - self.last_pred
+        # if any(op.position_in_job == 0 for op in self.dispatcher.available_operations()):
+        #     diff = 0
         self.last_pred = scaled_pred
 
         # we then need to scale the reward
@@ -358,6 +437,7 @@ class RobustJssEnv(gym.Env):
         )
 
     def _reward_scaler(self, reward):
+        return 0.0
         return reward / self.max_time_op
 
     def increase_time_step(self):

@@ -8,7 +8,7 @@ from typing import Any, override
 import gymnasium as gym
 import matplotlib.pyplot as plt
 import numpy as np
-from job_shop_lib import Operation
+from job_shop_lib import JobShopInstance, Operation
 from job_shop_lib.benchmarking import load_benchmark_instance
 from job_shop_lib.dispatching import (
     Dispatcher,
@@ -35,6 +35,7 @@ class JssEnv(gym.Env):
         instance_name: str,
         save_finished_schedules: bool = False,
         base_path: Path | None = None,
+        random: bool = False
     ):
         """
         This environment model the job shop scheduling problem as a single agent problem:
@@ -53,6 +54,7 @@ class JssEnv(gym.Env):
         """
         if base_path is not None:
             JssEnv.save_path_base = base_path / "saved_schedules"
+        self.random = random
         # initial values for variables used for instance
         self.jobs = 0
         self.machines = 0
@@ -82,7 +84,17 @@ class JssEnv(gym.Env):
         # initial values for variables used for representation
         self.start_timestamp = datetime.datetime.now().timestamp()
         self.sum_op = 0
-        self.instance = load_benchmark_instance(instance_name)
+        if instance_name == "test01":
+            self.instance = JobShopInstance(
+                name="test01",
+                jobs=[
+                    [Operation(0, 10), Operation(1, 5), Operation(2, 10)],
+                    [Operation(2, 10), Operation(1, 5), Operation(0, 10)],
+                    [Operation(1, 7), Operation(2, 10), Operation(0, 2)],
+                ],
+            )
+        else:
+            self.instance = load_benchmark_instance(instance_name)
         self.dispatcher = Dispatcher(instance=self.instance)
         self.jobs = self.instance.num_jobs
         self.machines = self.instance.num_machines
@@ -329,7 +341,8 @@ class JssEnv(gym.Env):
         )
 
     def _reward_scaler(self, reward):
-        return 0.0
+        if self.random:
+            return 0.0
         return reward / self.max_time_op
 
     def increase_time_step(self):
@@ -446,7 +459,7 @@ class JssEnv(gym.Env):
             self.last_time_step = self.current_time_step
             self.last_solution = self.solution
             return True
-        if np.random.rand() < 0.5 or True:
+        if np.random.rand() < 0.1 or self.random:
             self.save_to_json()
         return False
 
