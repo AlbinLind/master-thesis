@@ -216,13 +216,13 @@ def make_paths():
 
 if __name__ == "__main__":
     scores = {}
-    instance = "ft06"
+    instance = "ft10"
     make_paths()
     run_normal_jssp(instance, explore=False)
     normal_score, makespan = get_normal_robustness_score(instance)
-    run_normal_jssp(instance, explore=True)
     scores["normal_score"] = normal_score
     scores["normal_makespan"] = makespan
+    run_normal_jssp(instance, explore=True)
     run_simulation(instance)
     run_collect_scores(instance, use_all=False)
     run_linear_regression(instance)
