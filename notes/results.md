@@ -8,6 +8,13 @@
 | la20     | 902     | 0.095 (999)  | 0.0002 | 0.078 (1230) |
 
 
+### FT10 schedules
+Ideal schedule:
+![normal schedule](./result_figs/ft10_schedule.png)
+
+Robust schedule (22% more robust)
+![roubst schedule](./result_figs/ft10_robust_schedule.png)
+
 
 ## Robustness results --- (-40%, 40%) processing time
 
