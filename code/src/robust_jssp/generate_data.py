@@ -1,156 +1,42 @@
 import bisect
 import datetime
 import json
-import pickle
 import uuid
 from pathlib import Path
 from typing import Any, override
 
 import gymnasium as gym
 import matplotlib.pyplot as plt
-import networkx as nx
 import numpy as np
-from job_shop_lib import Operation, Schedule, ScheduledOperation
+from job_shop_lib import JobShopInstance, Operation
 from job_shop_lib.benchmarking import load_benchmark_instance
 from job_shop_lib.dispatching import (
     Dispatcher,
 )
 from job_shop_lib.graphs import (
-    NodeType,
     build_solved_disjunctive_graph,
 )
 from job_shop_lib.visualization.gantt import GanttChartCreator
 from sb3_contrib import MaskablePPO
-from sklearn.pipeline import Pipeline
 from stable_baselines3.common.env_util import make_vec_env
-
-import warnings
-
-
-def get_free_slack(
-    schedule: Schedule, divide_with_duration: bool = False
-) -> list[float]:
-    """Returns the total float time (or slack time) of each operation in the schedule."""
-    slack_times = [0.0 for _ in range(schedule.instance.num_operations)]
-    for machine_seq in schedule.schedule:
-        for idx, op in enumerate(machine_seq):
-            op: ScheduledOperation
-            min_slack = np.inf
-            job_ops = schedule.instance.jobs[op.job_id]
-            if op.position_in_job < len(job_ops) - 1:
-                next_op = job_ops[op.position_in_job + 1]
-                filtered_ops = [
-                    j_op
-                    for j_op in schedule.schedule[next_op.machine_id]
-                    if j_op.operation.job_id == op.job_id
-                ]
-                if len(filtered_ops) == 0:
-                    continue
-                next_scheduled_op = filtered_ops[0]
-                min_slack = next_scheduled_op.start_time - op.end_time
-            if idx < len(machine_seq) - 1:
-                next_op = machine_seq[idx + 1]
-                slack_time = next_op.start_time - op.end_time
-                min_slack = min(slack_time, min_slack)
-            if min_slack == np.inf:
-                min_slack = schedule.makespan() - op.end_time
-            if divide_with_duration:
-                min_slack /= op.operation.duration
-            slack_times[op.operation.operation_id] = min_slack
-
-    return slack_times
-
-
-def average_free_slack(schedule: Schedule) -> np.float64:
-    slack_times = get_free_slack(schedule)
-    return np.mean(slack_times)
-
-
-def average_ratio(schedule: Schedule) -> np.float64:
-    slack_times = get_free_slack(schedule, divide_with_duration=True)
-    return np.mean(slack_times)
-
-
-def get_average_float_index(schedule: Schedule) -> np.float64:
-    slack_times = get_free_slack(schedule)
-    float_index = []
-    makespan = schedule.makespan()
-    for job_list in schedule.instance.jobs:
-        for op in job_list:
-            if op.operation_id not in slack_times:
-                continue
-            op: Operation
-            fi = (
-                0.5 * (1 - op.duration / makespan)
-                + 0.5 * slack_times[op.operation_id] / op.duration
-            )
-            float_index.append(fi)
-    return np.mean(float_index)
-
-
-def compute_total_float(G: nx.DiGraph) -> float:
-    # Step 1: Forward pass - earliest start time
-    earliest_start = {}
-    for node in nx.topological_sort(G):
-        if G.nodes[node]["node"].node_type == "source":
-            earliest_start[node] = 0
-        else:
-            preds = list(
-                filter(
-                    lambda x: G.nodes[x]["node"].node_type
-                    not in {NodeType.SINK, NodeType.SOURCE},
-                    G.predecessors(node),
-                )
-            )
-            if preds:
-                max_pred_end = max(
-                    earliest_start[p] + G.nodes[p]["node"].operation.duration
-                    for p in preds
-                )
-            else:
-                max_pred_end = 0
-            earliest_start[node] = max_pred_end
-
-    # Step 2: Backward pass - latest start time
-    latest_start = {}
-    reversed_nodes = list(nx.topological_sort(G))[::-1]
-    for node in reversed_nodes:
-        if G.nodes[node]["node"].node_type in [NodeType.SINK, NodeType.SOURCE]:
-            latest_start[node] = earliest_start[node]
-        else:
-            succs = list(
-                filter(
-                    lambda x: G.nodes[x]["node"].node_type
-                    not in {NodeType.SINK, NodeType.SOURCE},
-                    G.successors(node),
-                )
-            )
-            if succs:
-                min_succ_start = min(
-                    latest_start[s] - G.nodes[node]["node"].operation.duration
-                    for s in succs
-                )
-            else:
-                # If no successors, treat as sink (e.g., disconnected sink)
-                min_succ_start = earliest_start[node]
-            latest_start[node] = min_succ_start
-
-    # Step 3: Compute total float (excluding source/sink nodes)
-    total_float = 0
-    for node in G.nodes:
-        node_data = G.nodes[node]["node"]
-        if node_data.node_type not in {NodeType.SOURCE, NodeType.SINK}:
-            est = earliest_start[node]
-            lst = latest_start[node]
-            total_float += lst - est
-
-    return total_float
+from robust_jssp.surrogate_measures import (
+    average_free_slack,
+    average_ratio,
+    get_average_float_index,
+    compute_total_float,
+)
 
 
 class JssEnv(gym.Env):
-    save_path_base = Path(__file__).parent / "saved_schedules"
+    save_path_base = Path(__file__).parent.parent.parent / "saved_schedules"
 
-    def __init__(self, instance_name: str, save_finished_schedules: bool = False):
+    def __init__(
+        self,
+        instance_name: str,
+        save_finished_schedules: bool = False,
+        base_path: Path | None = None,
+        random: bool = False
+    ):
         """
         This environment model the job shop scheduling problem as a single agent problem:
 
@@ -166,6 +52,9 @@ class JssEnv(gym.Env):
         -
         :param env_config: Ray dictionary of config parameter
         """
+        if base_path is not None:
+            JssEnv.save_path_base = base_path / "saved_schedules"
+        self.random = random
         # initial values for variables used for instance
         self.jobs = 0
         self.machines = 0
@@ -195,7 +84,17 @@ class JssEnv(gym.Env):
         # initial values for variables used for representation
         self.start_timestamp = datetime.datetime.now().timestamp()
         self.sum_op = 0
-        self.instance = load_benchmark_instance(instance_name)
+        if instance_name == "test01":
+            self.instance = JobShopInstance(
+                name="test01",
+                jobs=[
+                    [Operation(0, 10), Operation(1, 5), Operation(2, 10)],
+                    [Operation(2, 10), Operation(1, 5), Operation(0, 10)],
+                    [Operation(1, 7), Operation(2, 10), Operation(0, 2)],
+                ],
+            )
+        else:
+            self.instance = load_benchmark_instance(instance_name)
         self.dispatcher = Dispatcher(instance=self.instance)
         self.jobs = self.instance.num_jobs
         self.machines = self.instance.num_machines
@@ -213,6 +112,7 @@ class JssEnv(gym.Env):
                 )
 
         self.max_time_jobs = max(self.jobs_length)
+        self.jobs_assigned = 0
         # check the parsed data are correct
         assert self.max_time_op > 0
         assert self.max_time_jobs > 0
@@ -234,7 +134,6 @@ class JssEnv(gym.Env):
         self.observation_space = gym.spaces.Box(
             low=0.0, high=1.0, shape=(self.jobs, 7), dtype=np.float64
         )
-        self.last_pred = 0
 
     def _get_current_state_representation(self):
         self.state[:, 0] = self.legal_actions[:-1]
@@ -251,6 +150,7 @@ class JssEnv(gym.Env):
         self.next_jobs = list()
         self.nb_legal_actions = self.jobs
         self.nb_machine_legal = 0
+        self.jobs_assigned = 0
         # represent all the legal actions
         self.legal_actions = np.ones(self.jobs + 1, dtype=bool)
         self.legal_actions[self.jobs] = False
@@ -398,6 +298,7 @@ class JssEnv(gym.Env):
         reward = 0.0
         next_op = self.dispatcher.next_operation(action)
         self.dispatcher.dispatch(next_op)
+        self.jobs_assigned += 1
         current_time_step_job = self.todo_time_step_job[action]
         machine_needed = self.needed_machine_jobs[action]
         time_needed = self.instance_matrix[action][current_time_step_job][1]
@@ -429,22 +330,8 @@ class JssEnv(gym.Env):
             reward -= self.increase_time_step()
         self._prioritization_non_final()
         self._check_no_op()
-
-        surrogate_measures = np.array(
-            list(self._get_surrogate_measures().values())
-        ).reshape(1, -1)
-        warnings.filterwarnings("ignore", category=UserWarning)
-        pred = self.reward_model.predict(surrogate_measures)
-        scaled_pred = pred[0] / 100.0
-        # scaled_pred = np.clip(pred[0] / 100.0, 0.0, 1.0)
-        diff = scaled_pred - self.last_pred
-        # if self.last_pred > 0:
-        #     diff /= self.last_pred
-        # self.last_pred = scaled_pred
-
         # we then need to scale the reward
-        # scaled_reward = self._reward_scaler(reward)
-        scaled_reward = -diff
+        scaled_reward = self._reward_scaler(reward)
         return (
             self._get_current_state_representation(),
             scaled_reward,
@@ -454,6 +341,8 @@ class JssEnv(gym.Env):
         )
 
     def _reward_scaler(self, reward):
+        if self.random:
+            return 0.0
         return reward / self.max_time_op
 
     def increase_time_step(self):
@@ -536,28 +425,6 @@ class JssEnv(gym.Env):
                             self.nb_machine_legal += 1
         return hole_planning
 
-    def _get_surrogate_measures(self) -> dict[str, float]:
-        graph = build_solved_disjunctive_graph(self.dispatcher.schedule).graph
-        avg_total_slack = (
-            compute_total_float(graph) / self.dispatcher.instance.num_operations
-        )
-        avg_free_slack = average_free_slack(self.dispatcher.schedule)
-        avg_ratio = average_ratio(self.dispatcher.schedule)
-        avg_fi = get_average_float_index(self.dispatcher.schedule)
-        return {
-            "avg_total_slack": avg_total_slack,
-            "avg_free_slack": float(avg_free_slack),
-            "avg_ratio": float(avg_ratio),
-            "avg_fi": float(avg_fi),
-        }
-
-    @property
-    def reward_model(self) -> Pipeline:
-        if not hasattr(self, "_reward_model"):
-            with open(f"model_{self.instance.name}.pkl", "rb") as f:
-                self._reward_model = pickle.load(f)
-        return self._reward_model
-
     def _add_surrogate_measures(self):
         graph = build_solved_disjunctive_graph(self.dispatcher.schedule).graph
         avg_total_slack = (
@@ -572,24 +439,28 @@ class JssEnv(gym.Env):
         self.dispatcher.schedule.metadata["avg_ratio"] = avg_ratio
         self.dispatcher.schedule.metadata["avg_fi"] = avg_fi
 
+    def save_to_json(self):
+        self._add_surrogate_measures()
+        to_save = self.dispatcher.schedule.to_dict()
+        JssEnv.save_path_base.mkdir(parents=True, exist_ok=True)
+        save_name = str(uuid.uuid4()) + ".json"
+        save_path = (
+            JssEnv.save_path_base
+            / self.dispatcher.instance.name
+            / save_name[:2]
+            / save_name[2:]
+        )
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(save_path, "w") as f:
+            json.dump(to_save, f, indent=4)
+
     def _is_done(self):
         if self.nb_legal_actions == 0:
             self.last_time_step = self.current_time_step
             self.last_solution = self.solution
-            self._add_surrogate_measures()
-            to_save = self.dispatcher.schedule.to_dict()
-            JssEnv.save_path_base.mkdir(parents=True, exist_ok=True)
-            save_name = str(uuid.uuid4()) + ".json"
-            save_path = (
-                JssEnv.save_path_base
-                / self.dispatcher.instance.name
-                / save_name[:2]
-                / save_name[2:]
-            )
-            save_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(save_path, "w") as f:
-                json.dump(to_save, f, indent=4)
             return True
+        if np.random.rand() < 0.1 or self.random:
+            self.save_to_json()
         return False
 
     def render(self, render_mode: str | None = None) -> Any:
@@ -620,15 +491,13 @@ class JssEnv(gym.Env):
 
 
 if __name__ == "__main__":
-    gym.register("master_thesis/JssEnvRobust-v1", entry_point=JssEnv)
+    gym.register("master_thesis/JssEnv-v1", entry_point=JssEnv)
     eval = "la01"
     policy_kwargs = dict(net_arch=[319, 319])
     new_model = MaskablePPO(
         "MlpPolicy",
         make_vec_env(
-            "master_thesis/JssEnvRobust-v1",
-            env_kwargs=dict(instance_name=eval),
-            n_envs=8,
+            "master_thesis/JssEnv-v1", env_kwargs=dict(instance_name=eval), n_envs=8
         ),
         verbose=1,
         policy_kwargs=policy_kwargs,
@@ -639,16 +508,14 @@ if __name__ == "__main__":
         clip_range_vf=0.541,
     )
     new_model.learn(total_timesteps=150_000)
-    new_model.save(f"models/{eval}_robust_model")
+    new_model.save(f"models/{eval}_model")
     new_model = MaskablePPO.load(
-        f"models/{eval}_robust_model",
+        f"models/{eval}_model",
         env=make_vec_env(
-            "master_thesis/JssEnvRobust-v1",
-            env_kwargs=dict(instance_name=eval),
-            n_envs=8,
+            "master_thesis/JssEnv-v1", env_kwargs=dict(instance_name=eval), n_envs=8
         ),
     )
-    env = gym.make("master_thesis/JssEnvRobust-v1", instance_name=eval)
+    env = gym.make("master_thesis/JssEnv-v1", instance_name=eval)
     obs, _ = env.reset()
     done = False
     while not done:
@@ -657,6 +524,6 @@ if __name__ == "__main__":
         )
         obs, reward, done, _, _ = env.step(action)
     env.unwrapped.render("human")
-    with open(f"robust_schedule_{eval}.json", "w") as f:
+    with open(f"schedule_{eval}.json", "w") as f:
         json.dump(env.unwrapped.dispatcher.schedule.to_dict(), f)
     plt.show()

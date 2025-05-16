@@ -5,29 +5,30 @@ description = "Code for my master thesis"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "job-shop-lib>=1.0.0",
-    "marimo>=0.11.16",
-    "numpy>=1.4",
-    "optuna>=4.3.0",
-    "optuna-dashboard>=0.18.0",
-    "pandas>=2.2.3",
-    "pyqt6>=6.9.0",
-    "ray[rllib]>=2.44.1",
-    "ruff>=0.9.9",
-    "sb3-contrib>=2.6.0",
-    "scikit-learn>=1.6.1",
-    "stable-baselines3[extra]>=2.6.0",
-    "tensorboard>=2.19.0",
-    "torch>=2.6.0",
-    "tqdm>=4.67.1",
+  "job-shop-lib>=1.0.0",
+  "marimo>=0.11.16",
+  "numpy>=1.4",
+  "optuna>=4.3.0",
+  "optuna-dashboard>=0.18.0",
+  "pandas>=2.2.3",
+  "pyqt6>=6.9.0",
+  "ray[rllib]>=2.44.1",
+  "ruff>=0.9.9",
+  "sb3-contrib>=2.6.0",
+  "scikit-learn>=1.6.1",
+  "stable-baselines3[extra]>=2.6.0",
+  "tensorboard>=2.19.0",
+  "torch>=2.6.0",
+  "tqdm>=4.67.1",
 ]
 
 [tool.uv.sources]
-torch = [
-{index = "pytorch-cu118"}
-]
+torch = [{ index = "pytorch-cu118" }]
 
 [[tool.uv.index]]
 name = "pytorch-cu118"
 url = "https://download.pytorch.org/whl/cu118"
 explicit = true
+
+[tool.uv]
+package = true
