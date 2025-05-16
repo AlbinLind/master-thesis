@@ -27,6 +27,11 @@ Robust schedule (82% more robust)
 
 ![robust schedule](./result_figs/la10_robust_schedule.png)
 
+### Linear Regression with all
+Mean Squared Error: 0.000316
+
+![plot with true vs predicted](./result_figs/lr_all_true_vs_pred.png)
+
 
 ## Robustness results --- (-40%, 40%) processing time
 
