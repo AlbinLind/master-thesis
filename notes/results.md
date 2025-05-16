@@ -10,10 +10,22 @@
 
 ### FT10 schedules
 Ideal schedule:
+
 ![normal schedule](./result_figs/ft10_schedule.png)
 
-Robust schedule (22% more robust)
+Robust schedule (28% more robust)
+
 ![roubst schedule](./result_figs/ft10_robust_schedule.png)
+
+
+### LA01 schedules
+Ideal schedule:
+
+![normal schedule](./result_figs/la10_schedule.png)
+
+Robust schedule (82% more robust)
+
+![robust schedule](./result_figs/la10_robust_schedule.png)
 
 
 ## Robustness results --- (-40%, 40%) processing time
