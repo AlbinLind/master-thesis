@@ -168,7 +168,7 @@ def run_robust_jssp(instance: str):
         n_epochs=12,
         clip_range=0.541,
         clip_range_vf=0.541,
-        tensorboard_log=f"robust_jssp_logs_{instance}",
+        tensorboard_log=f"logs/robust_jssp_logs_{instance}",
     )
     new_model.learn(total_timesteps=300_000)
     new_model.save(BASE_PATH / f"models/{instance}_robust_model")
