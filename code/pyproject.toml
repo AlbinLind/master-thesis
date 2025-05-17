@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
   "job-shop-lib>=1.0.0",
+  "loguru>=0.7.3",
   "marimo>=0.11.16",
   "numpy>=1.4",
   "optuna>=4.3.0",
@@ -20,7 +21,11 @@ dependencies = [
   "tensorboard>=2.19.0",
   "torch>=2.6.0",
   "tqdm>=4.67.1",
+  "typer>=0.15.4",
 ]
+
+[project.scripts]
+"robust-jssp" = "robust_jssp.main:app"
 
 [tool.uv.sources]
 torch = [{ index = "pytorch-cu118" }]
@@ -32,3 +37,10 @@ explicit = true
 
 [tool.uv]
 package = true
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/robust_jssp"]
