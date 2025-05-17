@@ -564,19 +564,19 @@ class RobustJssEnv(gym.Env):
         if self.nb_legal_actions == 0:
             self.last_time_step = self.current_time_step
             self.last_solution = self.solution
-            self._add_surrogate_measures()
-            to_save = self.dispatcher.schedule.to_dict()
-            RobustJssEnv.save_path_base.mkdir(parents=True, exist_ok=True)
-            save_name = str(uuid.uuid4()) + ".json"
-            save_path = (
-                RobustJssEnv.save_path_base
-                / self.dispatcher.instance.name
-                / save_name[:2]
-                / save_name[2:]
-            )
-            save_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(save_path, "w") as f:
-                json.dump(to_save, f, indent=4)
+            # self._add_surrogate_measures()
+            # to_save = self.dispatcher.schedule.to_dict()
+            # RobustJssEnv.save_path_base.mkdir(parents=True, exist_ok=True)
+            # save_name = str(uuid.uuid4()) + ".json"
+            # save_path = (
+            #     RobustJssEnv.save_path_base
+            #     / self.dispatcher.instance.name
+            #     / save_name[:2]
+            #     / save_name[2:]
+            # )
+            # save_path.parent.mkdir(parents=True, exist_ok=True)
+            # with open(save_path, "w") as f:
+            #     json.dump(to_save, f, indent=4)
             return True
         return False
 

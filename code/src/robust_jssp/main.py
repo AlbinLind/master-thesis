@@ -216,18 +216,20 @@ def make_paths():
 
 if __name__ == "__main__":
     scores = {}
-    instance = "ft10"
+    instance = "custom"
     make_paths()
-    run_normal_jssp(instance, explore=False)
-    normal_score, makespan = get_normal_robustness_score(instance)
-    scores["normal_score"] = normal_score
-    scores["normal_makespan"] = makespan
-    run_normal_jssp(instance, explore=True)
-    run_simulation(instance)
-    run_collect_scores(instance, use_all=False)
-    run_linear_regression(instance)
-    run_robust_jssp(instance)
-    robust_score, makespan = get_robust_robustness_score(instance)
-    scores["robust_score"] = robust_score
-    scores["robust_makespan"] = makespan
+    # run_normal_jssp(instance, explore=False)
+    # normal_score, makespan = get_normal_robustness_score(instance)
+    # scores["normal_score"] = normal_score
+    # scores["normal_makespan"] = makespan
+    # run_normal_jssp(instance, explore=True)
+    # run_simulation(instance)
+    instances = ["ft06", "ft10", "la01", "la10", "la20"]
+    for instance in instances:
+        run_collect_scores(instance, use_all=True)
+        run_linear_regression(instance)
+        run_robust_jssp(instance)
+        robust_score, makespan = get_robust_robustness_score(instance)
+        scores[f"{instance}_robust_score"] = robust_score
+        scores[f"{instance}_robust_makespan"] = makespan
     pp(scores)

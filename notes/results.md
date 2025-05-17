@@ -1,3 +1,15 @@
+## Robustness results (General LR) --- (-10%, 40%) processing time
+Mean Squared Error: 0.000316
+
+| Instance | Optimal | Non-robust   | Robust       |
+|----------|:-------:|--------------|--------------|
+| ft06     | 55      | 0.220 (59)   | 0.20 (68)   |
+| ft10     | 930     | 0.100 (1188) | 0.066 (1484) |
+| la01     | 666     | 0.126 (666)  | 0.078 (1116) |
+| la10     | 958     | 0.115 (958)  | 0.073 (1499) |
+| la20     | 902     | 0.095 (999)  | 0.083 (1497) |
+
+
 ## Robustness results --- (-10%, 40%) processing time
 | Instance | Optimal | Non-robust   | MSE LR | Robust       |
 |----------|:-------:|--------------|--------|--------------|
@@ -18,7 +30,7 @@ Robust schedule (28% more robust)
 ![roubst schedule](./result_figs/ft10_robust_schedule.png)
 
 
-### LA01 schedules
+### LA10 schedules
 Ideal schedule:
 
 ![normal schedule](./result_figs/la10_schedule.png)
