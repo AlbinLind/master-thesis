@@ -78,11 +78,11 @@ def process_sub_folder(
     folder: Path,
     position: int,
     *,
-    rho_upper: float = 0.4,
-    rho_lower: float = 0.1,
-    alpha: float = 0.95,
-    limit: int = 750,
-    n_simulations: int = 500,
+    rho_lower: float,
+    rho_upper: float,
+    alpha: float,
+    limit: int,
+    n_simulations: int,
 ):
     """Process the sub-folder and gather robustness scores."""
     assert folder.exists()
@@ -96,7 +96,7 @@ def process_sub_folder(
 
     _first_schedule = load_schedule(instance_schedule_paths[0])
     lower_duration = deepcopy(
-        -_first_schedule.instance.durations_matrix_array * rho_lower
+        _first_schedule.instance.durations_matrix_array * rho_lower
     )
     upper_duration = deepcopy(
         _first_schedule.instance.durations_matrix_array * rho_upper
@@ -131,9 +131,9 @@ def process_parallel(
     base_path: Path,
     rho_lower: float,
     rho_upper: float,
-    alpha: float = 0.95,
-    limit: int = 750,
-    n_simulations: int = 500,
+    alpha: float,
+    limit: int,
+    n_simulations: int,
 ):
     schedule_base_path = base_path / f"saved_schedules/{instance}/"
     assert schedule_base_path.exists()

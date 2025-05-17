@@ -188,8 +188,13 @@ def run_robust_jssp(instance: str):
 
 
 def get_robustness_score(
-    instance: str, robust_schedule: bool
+    instance: str, robust_schedule: bool, rho_lower: float, rho_upper: float
 ) -> tuple[float, float, float, float]:
+    """Retrieve the robustness score for the given instance.
+
+    The robust schedule is used if robust_schedule is True, otherwise the
+    normal schedule is used.
+    """
     if robust_schedule:
         with open(BASE_PATH / f"robust_schedule_{instance}.json", "r") as f:
             schedule_dict = json.load(f)
@@ -197,8 +202,8 @@ def get_robustness_score(
         with open(BASE_PATH / f"schedule_{instance}.json", "r") as f:
             schedule_dict = json.load(f)
     schedule = Schedule.from_dict(**schedule_dict)
-    lower_duration = schedule.instance.durations_matrix_array * -0.1
-    upper_duration = schedule.instance.durations_matrix_array * 0.4
+    lower_duration = schedule.instance.durations_matrix_array * rho_lower
+    upper_duration = schedule.instance.durations_matrix_array * rho_upper
     makespans, initial_makespan = simulate(
         schedule,
         lower_duration,
@@ -232,7 +237,12 @@ if __name__ == "__main__":
         make_paths()
         run_normal_jssp(instance, explore=False)
         normal_score, makespan, mean_makespan, standard_deviation = (
-            get_robustness_score(instance, robust_schedule=False)
+            get_robustness_score(
+                instance,
+                robust_schedule=False,
+                rho_lower=rho_lower,
+                rho_upper=rho_upper,
+            )
         )
         scores[f"{instance}_normal_score"] = normal_score
         scores[f"{instance}_normal_makespan"] = makespan
@@ -253,7 +263,9 @@ if __name__ == "__main__":
         run_linear_regression(instance)
         run_robust_jssp(instance)
         robust_score, makespan, mean_makespan, standard_deviation = (
-            get_robustness_score(instance, robust_schedule=True)
+            get_robustness_score(
+                instance, robust_schedule=True, rho_lower=rho_lower, rho_upper=rho_upper
+            )
         )
         scores[f"{instance}_robust_score"] = robust_score
         scores[f"{instance}_robust_makespan"] = makespan
