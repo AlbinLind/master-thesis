@@ -67,11 +67,11 @@ run() {
 package() {
   echo "📦 Packaging results into results.zip..."
   if [ "$ZIP_CMD" = "zip" ]; then
-    zip -r results.zip saved_schedules models logs figures robust_jssp_logs* robust_schedule* schedule*
+    zip -r results.zip saved_schedules models logs figures robust_schedule* schedule*
   elif [ "$ZIP_CMD" = "7z" ]; then
-    7z a results.zip saved_schedules models logs figures robust_jssp_logs* robust_schedule* schedule*
+    7z a results.zip saved_schedules models logs figures robust_schedule* schedule*
   elif [ "$ZIP_CMD" = "tar" ]; then
-    tar -czf results.tar.gz saved_schedules models logs robust_jssp_logs* figures robust_schedule* schedule*
+    tar -czf results.tar.gz saved_schedules models logs figures robust_schedule* schedule*
     echo "📦 Created results.tar.gz instead of .zip (tar used)."
     return
   fi
