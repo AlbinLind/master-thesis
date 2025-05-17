@@ -1,12 +1,9 @@
-from typing import Any, Callable, Generic, Sequence, override
-from job_shop_lib.reinforcement_learning import ResourceTaskGraphObservationDict, jk
-from job_shop_lib.graphs import build_disjunctive_graph, build_resource_task_graph
-import torch.nn.functional as F
-import math
+from typing import Any, Callable, Sequence
+from job_shop_lib.reinforcement_learning import ResourceTaskGraphObservationDict
+from job_shop_lib.graphs import build_resource_task_graph
 from job_shop_lib.benchmarking import load_benchmark_instance
 from stable_baselines3.common.torch_layers import BaseFeaturesExtractor
 import torch
-import torch.nn as nn
 from job_shop_lib.visualization.gantt import GanttChartCreator
 import matplotlib.pyplot as plt
 from job_shop_lib.dispatching import Dispatcher, DispatcherObserverConfig
@@ -18,7 +15,6 @@ from sb3_contrib import MaskablePPO
 import gymnasium as gym
 from job_shop_lib.reinforcement_learning import (
     MakespanReward,
-    ObservationDict,
     ResourceTaskGraphObservation,
     SingleJobShopGraphEnv,
 )
@@ -337,21 +333,15 @@ def get_generator(num_jobs: int = 6, num_machines: int = 6):
     )
 
 
-
 class GraphDataWrapper(gym.ObservationWrapper):
     def __init__(self, env: gym.Env) -> None:
         super().__init__(env)
-    def observation(self, observation: ResourceTaskGraphObservationDict):
-
-
-
 
 
 def add_wrappers(env: gym.Env) -> gym.Env:
     env = ResourceTaskGraphObservation(env)
     env = GraphDataWrapper(env)
     return env
-
 
 
 def get_env(num_jobs=6, num_machines=6, instance=None, n_envs: int = 8):
@@ -373,7 +363,7 @@ def get_env(num_jobs=6, num_machines=6, instance=None, n_envs: int = 8):
             job_shop_graph=instance_graph,
             feature_observer_config=DEFAULT_FEATURE_OBSERVERS_TYPES,
         ),
-        wrapper_class=add_wrappers
+        wrapper_class=add_wrappers,
     )
     return vec_env
 

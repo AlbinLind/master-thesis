@@ -35,7 +35,7 @@ class JssEnv(gym.Env):
         instance_name: str,
         save_finished_schedules: bool = False,
         base_path: Path | None = None,
-        random: bool = False
+        random: bool = False,
     ):
         """
         This environment model the job shop scheduling problem as a single agent problem:

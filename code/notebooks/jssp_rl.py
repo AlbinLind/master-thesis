@@ -37,7 +37,10 @@ def _():
     import matplotlib.pyplot as plt
     from stable_baselines3 import PPO
     from stable_baselines3.common.env_util import make_vec_env
-    from stable_baselines3.common.torch_layers import BaseFeaturesExtractor, CombinedExtractor
+    from stable_baselines3.common.torch_layers import (
+        BaseFeaturesExtractor,
+        CombinedExtractor,
+    )
     import torch.nn as nn
     import torch
     import numpy as np
@@ -52,6 +55,7 @@ def _():
     from stable_baselines3.common.monitor import Monitor
     from optuna.pruners import MedianPruner
     from optuna.samplers import TPESampler
+
     return (
         Any,
         BaseFeaturesExtractor,
@@ -120,18 +124,15 @@ def _(Dispatcher, IntEnum, Operation, np):
         GREATEST_PROCESSING_TO_TOTAL_RATIO = 11
         # RANDOM = 5
 
-
     def random(dispatcher: Dispatcher) -> Operation:
         available_operations = dispatcher.available_operations()
         idx = np.random.randint(0, len(available_operations))
         return available_operations[idx]
 
-
     def processing_time(dispatcher: Dispatcher, take_max: bool = True) -> Operation:
         available_operations = dispatcher.available_operations()
         func_to_use = max if take_max else min
         return func_to_use(available_operations, key=lambda op: op.duration)
-
 
     def work_in_queue(dispatcher: Dispatcher, take_max: bool = True) -> Operation:
         """Return the operation which has the max (or least) work left in its queue."""
@@ -143,15 +144,16 @@ def _(Dispatcher, IntEnum, Operation, np):
             job_remaing_work[operation.job_id] += operation.duration
         func_to_use = max if take_max else min
         return func_to_use(
-            dispatcher.available_operations(), key=lambda op: job_remaing_work[operation.job_id]
+            dispatcher.available_operations(),
+            key=lambda op: job_remaing_work[operation.job_id],
         )
-
 
     def operation_position(dispatcher: Dispatcher, take_max: bool = False) -> Operation:
         """Return the operation that is earliest in the job order. Ties are broken arbitrarly."""
         func_to_use = max if take_max else min
-        return func_to_use(dispatcher.available_operations(), key=lambda op: op.position_in_job)
-
+        return func_to_use(
+            dispatcher.available_operations(), key=lambda op: op.position_in_job
+        )
 
     def release_time(dispatcher: Dispatcher, take_max: bool = False) -> Operation:
         """Return the next operation based on the previously finished one."""
@@ -161,21 +163,25 @@ def _(Dispatcher, IntEnum, Operation, np):
             key=lambda op: dispatcher.job_next_available_time[op.job_id],
         )
 
-
     def total_work(dispatcher: Dispatcher, take_max: bool = False) -> Operation:
         """Returns the operation whose job has the least or most work in total."""
         job_time = dispatcher.instance.job_durations
         func_to_use = max if take_max else min
-        return func_to_use(dispatcher.available_operations(), key=lambda op: job_time[op.job_id])
+        return func_to_use(
+            dispatcher.available_operations(), key=lambda op: job_time[op.job_id]
+        )
 
-
-    def ratio_processing_to_total_work(dispatcher: Dispatcher, take_max: bool = False) -> Operation:
+    def ratio_processing_to_total_work(
+        dispatcher: Dispatcher, take_max: bool = False
+    ) -> Operation:
         """Returns the operation with the smallest ratio between total work and processing time of that operation."""
         job_times = dispatcher.instance.job_durations
         func_to_use = max if take_max else min
         return func_to_use(
-            dispatcher.available_operations(), key=lambda op: op.duration / job_times[op.job_id]
+            dispatcher.available_operations(),
+            key=lambda op: op.duration / job_times[op.job_id],
         )
+
     return (
         DispatchingRule,
         operation_position,
@@ -220,7 +226,6 @@ def _(
     ft06 = load_benchmark_instance("ft06")
     ft06_graph = build_disjunctive_graph(ft06)
 
-
     class IdleTimeObserver(FeatureObserver):
         def initialize_features(self):
             mapping = {FeatureType.JOBS: self._initialize_job_idle_time}
@@ -235,7 +240,9 @@ def _(
         def _initialize_job_idle_time(self):
             idle_times = np.zeros((self.dispatcher.instance.num_jobs, 1))
             self.features[FeatureType.JOBS] = idle_times
-            self.last_job_finish_time = {i: 0.0 for i in range(self.dispatcher.instance.num_jobs)}
+            self.last_job_finish_time = {
+                i: 0.0 for i in range(self.dispatcher.instance.num_jobs)
+            }
 
         def _update_job_idle_time(self, scheduled_operation: ScheduledOperation):
             job_id = scheduled_operation.operation.job_id
@@ -244,7 +251,6 @@ def _(
                 scheduled_operation.start_time - self.last_job_finish_time[job_id]
             )
             self.last_job_finish_time[job_id] = scheduled_operation.end_time
-
 
     class FinishTimeObserver(FeatureObserver):
         def initialize_features(self):
@@ -265,12 +271,11 @@ def _(
             job_id = scheduled_operation.operation.job_id
             self.features[FeatureType.JOBS][job_id, 0] = scheduled_operation.end_time
 
-
     class JobShopEnv(gym.Env):
         def __init__(
             self,
             generator: InstanceGenerator,
-            override_instance: JobShopInstance | None = None
+            override_instance: JobShopInstance | None = None,
         ) -> None:
             super().__init__()
             self._generator = generator
@@ -285,11 +290,14 @@ def _(
         def _get_composite_observer(self) -> CompositeFeatureObserver:
             feature_observer_config = [
                 DispatcherObserverConfig(
-                    FeatureObserverType.IS_COMPLETED, kwargs=dict(feature_types=[FeatureType.JOBS])
+                    FeatureObserverType.IS_COMPLETED,
+                    kwargs=dict(feature_types=[FeatureType.JOBS]),
                 ),
                 DispatcherObserverConfig(
                     FeatureObserverType.DURATION,
-                    kwargs=dict(feature_types=[FeatureType.OPERATIONS, FeatureType.JOBS]),
+                    kwargs=dict(
+                        feature_types=[FeatureType.OPERATIONS, FeatureType.JOBS]
+                    ),
                 ),
                 DispatcherObserverConfig(
                     FeatureObserverType.REMAINING_OPERATIONS,
@@ -308,7 +316,8 @@ def _(
             ]
 
             return CompositeFeatureObserver.from_feature_observer_configs(
-                dispatcher=self.dispatcher, feature_observer_configs=feature_observer_config
+                dispatcher=self.dispatcher,
+                feature_observer_configs=feature_observer_config,
             )
 
         @property
@@ -333,7 +342,9 @@ def _(
             obs = np.zeros((self.max_jobs, 7))
             local_max_jobs = len(self.composite_observer.features[FeatureType.JOBS])
             # 0 (IsCompletedObserver) Boolean to say if a job is completed
-            obs[:local_max_jobs, 0] = self.composite_observer.features[FeatureType.JOBS][:, 0]
+            obs[:local_max_jobs, 0] = self.composite_observer.features[
+                FeatureType.JOBS
+            ][:, 0]
             # 1 (duration_observer) Left over time of the currently scheduled operation (scaled by largest duration)
             for operation in self.dispatcher.ongoing_operations():
                 obs[operation.job_id, 1] = (
@@ -344,11 +355,13 @@ def _(
                 )
             # 2 (position_in_job_observer) Percentage of operations finsihed for a job
             obs[:local_max_jobs, 2] = (
-                (self.operations_per_job - self.composite_observer.features[FeatureType.JOBS][:, 2]) / self.operations_per_job
-            )
+                self.operations_per_job
+                - self.composite_observer.features[FeatureType.JOBS][:, 2]
+            ) / self.operations_per_job
             # 3 (duration_observer) Left over time of total completion time for job (scaled by longest total job duration)
             obs[:local_max_jobs, 3] = (
-                self.composite_observer.features[FeatureType.JOBS][:, 1] / self.max_job_duration
+                self.composite_observer.features[FeatureType.JOBS][:, 1]
+                / self.max_job_duration
             )
             # 4 (earliest_start_time) Time until machine of next operation is completed (scaled by the total duration)
             machine_times = np.maximum(
@@ -357,7 +370,9 @@ def _(
                 0,
             )
             for operation in self.dispatcher.available_operations():
-                obs[operation.job_id, 4] = machine_times[operation.machine_id] / self.total_duration
+                obs[operation.job_id, 4] = (
+                    machine_times[operation.machine_id] / self.total_duration
+                )
             # 5 Idle time since last job's performed action (scaled by sum of all durations)
             obs[:local_max_jobs, 5] = (
                 np.maximum(
@@ -370,13 +385,16 @@ def _(
 
             # 6 Jobs sum of idle times
             obs[:local_max_jobs, 6] = (
-                self.composite_observer.features[FeatureType.JOBS][:, 3] / self.total_duration
+                self.composite_observer.features[FeatureType.JOBS][:, 3]
+                / self.total_duration
             )
 
             return obs
 
         def _get_observation_space(self) -> gym.spaces.Box:
-            return gym.spaces.Box(low=0.0, high=1.0, shape=(self.max_jobs, 7), dtype=float)
+            return gym.spaces.Box(
+                low=0.0, high=1.0, shape=(self.max_jobs, 7), dtype=float
+            )
 
         def step(self, action: DispatchingRule) -> tuple[dict, float, bool, bool, dict]:
             match action:
@@ -403,9 +421,13 @@ def _(
                 case DispatchingRule.LEAST_TOTAL_WORK:
                     operation = total_work(self.dispatcher, take_max=False)
                 case DispatchingRule.SMALLEST_PROCESSING_TO_TOTAL_RATIO:
-                    operation = ratio_processing_to_total_work(self.dispatcher, take_max=False)
+                    operation = ratio_processing_to_total_work(
+                        self.dispatcher, take_max=False
+                    )
                 case DispatchingRule.GREATEST_PROCESSING_TO_TOTAL_RATIO:
-                    operation = ratio_processing_to_total_work(self.dispatcher, take_max=True)
+                    operation = ratio_processing_to_total_work(
+                        self.dispatcher, take_max=True
+                    )
                 case _:
                     msg = f"Invalid action {action}"
                     raise ValueError(msg)
@@ -420,16 +442,16 @@ def _(
             return obs, reward, done, truncated, info
 
         def get_reward(self, operation: Operation) -> float:
-            #reward = self.reward_function.last_reward
-            #reward = self.machine_utalization()
+            # reward = self.reward_function.last_reward
+            # reward = self.machine_utalization()
             new_time = self.dispatcher.current_time()
-            reward = (operation.duration - (new_time - self.last_time)) / self.instance.max_duration
+            reward = (
+                operation.duration - (new_time - self.last_time)
+            ) / self.instance.max_duration
             self.last_time = new_time
             return reward
 
-
-
-        def _reset(self, instance: JobShopInstance|None = None):
+        def _reset(self, instance: JobShopInstance | None = None):
             if instance is None and self.override_instance is None:
                 next_instance = self._generator.generate()
             elif instance is not None:
@@ -445,10 +467,14 @@ def _(
             self.gantt_chart_creator = GanttChartCreator(dispatcher=self.dispatcher)
             self.last_time = 0.0
 
-        def reset(self, seed: int | None = None, options: Any = None, instance: JobShopInstance | None = None) -> Any:
+        def reset(
+            self,
+            seed: int | None = None,
+            options: Any = None,
+            instance: JobShopInstance | None = None,
+        ) -> Any:
             self._reset(instance=instance)
             return self.get_observation(), {}
-
 
         def machine_utalization(self):
             total_time = max(1, self.dispatcher.schedule.makespan())
@@ -486,8 +512,10 @@ def _(
             elif render_mode == "figure":
                 return self.gantt_chart_creator.plot_gantt_chart()
 
-
-    env = JobShopEnv(GeneralInstanceGenerator(num_jobs=6, num_machines=6), override_instance=load_benchmark_instance("ft06"))
+    env = JobShopEnv(
+        GeneralInstanceGenerator(num_jobs=6, num_machines=6),
+        override_instance=load_benchmark_instance("ft06"),
+    )
     env.observation_space
     env.reset()[0]
     env.step(5)
@@ -525,14 +553,15 @@ def _(GeneralInstanceGenerator, JobShopEnv, make_vec_env):
             machines_per_operation=1,
         )
 
-    def get_env(num_jobs = 6, num_machines = 6, instance = None, n_envs: int = 8):
+    def get_env(num_jobs=6, num_machines=6, instance=None, n_envs: int = 8):
         ins = get_generator(num_jobs=num_jobs, num_machines=num_machines)
         vec_env = make_vec_env(
             JobShopEnv,
             n_envs=n_envs,
-            env_kwargs=dict(generator=ins, override_instance = instance),
+            env_kwargs=dict(generator=ins, override_instance=instance),
         )
         return vec_env
+
     return get_env, get_generator
 
 
@@ -616,7 +645,7 @@ def _(
         clip_range_vf = trial.suggest_float("clip_range_value_function", 0.1, 0.5)
         gae_lambda = trial.suggest_float("gae_lambda", 0.8, 1.0)
 
-        vec_env = get_env(num_jobs=n_jobs, num_machines=n_machines,n_envs=2)
+        vec_env = get_env(num_jobs=n_jobs, num_machines=n_machines, n_envs=2)
         net_arch = [num_channels for _ in range(num_hidden_layers)]
         policy_kwargs = dict(
             net_arch=net_arch,
@@ -644,7 +673,9 @@ def _(
                 override_instance=load_benchmark_instance("la01"),
             )
         )
-        eval_callback = TrialEvalCallback(eval_env=eval_env, trial=trial, deterministic=True)
+        eval_callback = TrialEvalCallback(
+            eval_env=eval_env, trial=trial, deterministic=True
+        )
         nan_encountered = False
         try:
             model.learn(
@@ -665,6 +696,7 @@ def _(
             raise optuna.TrialPruned()
 
         return eval_callback.last_mean_reward
+
     return (objective,)
 
 
@@ -742,7 +774,11 @@ def _(gym):
                     self.logger.record("eval/makespan", makespan)
                     self.eval_env.render_mode = "figure"
                     fig = self.eval_env.render("figure")
-                    self.logger.record("eval/env_figure", Figure(fig, close=True), exclude=("stdout", "log", "json", "csv"))
+                    self.logger.record(
+                        "eval/env_figure",
+                        Figure(fig, close=True),
+                        exclude=("stdout", "log", "json", "csv"),
+                    )
                 except Exception as e:
                     print(f"Failed to log figure or makespan: {e}")
             return result
@@ -764,9 +800,13 @@ def _(
     from stable_baselines3.common.torch_layers import FlattenExtractor
     from stable_baselines3.dqn import DQN
 
-
     class DeepSetFeatureExtractor(BaseFeaturesExtractor):
-        def __init__(self, observation_space: gym.spaces.Box, features_dim: int = 64, hidden_dim: int = 64):
+        def __init__(
+            self,
+            observation_space: gym.spaces.Box,
+            features_dim: int = 64,
+            hidden_dim: int = 64,
+        ):
             # observation_space: (n, 7)
             super().__init__(observation_space, features_dim)
             input_dim = observation_space.shape[-1]
@@ -775,12 +815,9 @@ def _(
                 nn.Linear(input_dim, hidden_dim),
                 nn.ReLU(),
                 nn.Linear(hidden_dim, hidden_dim),
-                nn.ReLU()
+                nn.ReLU(),
             )
-            self.rho = nn.Sequential(
-                nn.Linear(hidden_dim, features_dim),
-                nn.ReLU()
-            )
+            self.rho = nn.Sequential(nn.Linear(hidden_dim, features_dim), nn.ReLU())
 
         def forward(self, x):
             # x: (batch_size, n, 7)
@@ -790,17 +827,20 @@ def _(
             return self.rho(pooled)
 
     policy_kwargs = dict(
-        #net_arch=[94],
+        # net_arch=[94],
         features_extractor_class=DeepSetFeatureExtractor,
-        #features_extractor_kwargs=dict(features_dim=32)
+        # features_extractor_kwargs=dict(features_dim=32)
         share_features_extractor=False,
     )
-    n_jobs = 10#(5, 15)
-    n_machines = 5#(5, 15)
+    n_jobs = 10  # (5, 15)
+    n_machines = 5  # (5, 15)
 
     eval_callback = TensorBoardEvalCallback(
         eval_env=get_env(
-            num_jobs=n_jobs, num_machines=n_machines, instance=load_benchmark_instance("la01"), n_envs=1
+            num_jobs=n_jobs,
+            num_machines=n_machines,
+            instance=load_benchmark_instance("la01"),
+            n_envs=1,
         )
         .envs[0]
         .unwrapped,
@@ -808,17 +848,19 @@ def _(
         eval_freq=max(1, 15_000 // 8),  # adjusted for 8 vecs
     )
 
-
     def linear_scheduler(initial_value: float) -> Callable[[float], float]:
         def func(progress_remaining: float) -> float:
             return progress_remaining * initial_value
 
         return func
 
-
     model = PPO(
         "MlpPolicy",
-        get_env(num_jobs=n_jobs, num_machines=n_machines,instance=load_benchmark_instance("la01")),
+        get_env(
+            num_jobs=n_jobs,
+            num_machines=n_machines,
+            instance=load_benchmark_instance("la01"),
+        ),
         verbose=1,
         policy_kwargs=policy_kwargs,
         batch_size=256,
@@ -826,14 +868,14 @@ def _(
         clip_range=10000.0,
         clip_range_vf=0.186,
         vf_coef=0.220,
-        #gamma=0.9943,
+        # gamma=0.9943,
         gamma=1.0,
         tensorboard_log="overfitting",
         gae_lambda=0.98,
         learning_rate=linear_scheduler(1e-3),
     )
     model.learn(total_timesteps=500_000, callback=eval_callback)
-    #model.save("transformer_5_15_5_15")
+    # model.save("transformer_5_15_5_15")
     return (
         DQN,
         DeepSetFeatureExtractor,
@@ -849,9 +891,12 @@ def _(
 
 @app.cell(disabled=True)
 def _(get_env, load_benchmark_instance, model, n_jobs, n_machines):
-
     fine_tuned_model = model
-    _vec_env = get_env(num_jobs=n_jobs,num_machines=n_machines, instance=load_benchmark_instance("la01"))
+    _vec_env = get_env(
+        num_jobs=n_jobs,
+        num_machines=n_machines,
+        instance=load_benchmark_instance("la01"),
+    )
     fine_tuned_model.set_env(_vec_env)
     fine_tuned_model.learn(100_000)
     return (fine_tuned_model,)
@@ -874,14 +919,16 @@ def _(
 
     _model = model
     to_do = load_benchmark_instance("la01")
-    _env = JobShopEnv(get_generator(num_jobs=n_jobs, num_machines=n_machines), override_instance=to_do)
+    _env = JobShopEnv(
+        get_generator(num_jobs=n_jobs, num_machines=n_machines), override_instance=to_do
+    )
     _done = False
     _obs, _ = _env.reset(instance=to_do)
     _taken_actions = []
     while not _done:
         _new_obs, _ = _model.policy.obs_to_tensor(_obs)
         prob = _model.policy.get_distribution(_new_obs)
-        prob = prob.distribution.logits[0]/prob.distribution.logits[0].sum() 
+        prob = prob.distribution.logits[0] / prob.distribution.logits[0].sum()
         print(np.round(prob.cpu().detach().numpy(), 3))
         # Calculate entropy
         print(-torch.sum(prob * prob.log()))

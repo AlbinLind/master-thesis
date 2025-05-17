@@ -2,7 +2,6 @@ import bisect
 import datetime
 import json
 import pickle
-import uuid
 import warnings
 from pathlib import Path
 from typing import Any, override
@@ -23,7 +22,6 @@ from sb3_contrib import MaskablePPO
 from sklearn.pipeline import Pipeline
 from stable_baselines3.common.env_util import make_vec_env
 
-from robust_jssp.simulation import robustness_measure, simulate
 from robust_jssp.surrogate_measures import (
     average_free_slack,
     average_ratio,
@@ -34,7 +32,12 @@ from robust_jssp.surrogate_measures import (
 
 class CustomDispatcher(Dispatcher):
     @override
-    def dispatch(self, operation: Operation, machine_id: int | None = None, min_time: int | None = None) -> None:
+    def dispatch(
+        self,
+        operation: Operation,
+        machine_id: int | None = None,
+        min_time: int | None = None,
+    ) -> None:
         if not self.is_operation_ready(operation):
             raise ValueError(
                 f"Operation {operation} is not ready to be dispatched on machine {machine_id}"
@@ -46,10 +49,13 @@ class CustomDispatcher(Dispatcher):
         if min_time is not None:
             start_time = max(start_time, min_time)
         scheduled_operation = ScheduledOperation(
-            operation, start_time, machine_id,
+            operation,
+            start_time,
+            machine_id,
         )
         self.schedule.add(scheduled_operation)
         self._update_tracking_attributes(scheduled_operation)
+
 
 class RobustJssEnv(gym.Env):
     save_path_base = Path(__file__).parent.parent.parent / "saved_schedules"
