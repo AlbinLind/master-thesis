@@ -236,8 +236,8 @@ def main(
         list[str],
         typer.Option(
             help=(
-                "The instances that will be used to train the model, a comma "
-                "seperated list of names of the benchmarks."
+                "The instances that will be used to train the model, a repeat "
+                "the option call for each instance."
             )
         ),
     ] = ["ft06", "ft10", "la01", "la10", "la20"],
