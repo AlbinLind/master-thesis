@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+from loguru import logger
 import matplotlib.pyplot as plt
 import pandas as pd
 from robust_jssp.file_helpers import find_saved_schedules
@@ -45,7 +46,7 @@ def collect_scores(
         y.append(robustness_score)
         x.append(entry)
 
-    print(f"Collected {len(x)} schedules with robustness scores")
+    logger.info(f"Collected {len(x)} schedules with robustness scores")
     df = pd.DataFrame(x, columns=columns)
     df[dependent_column] = y
     df.to_csv(save_data_path, index=False)

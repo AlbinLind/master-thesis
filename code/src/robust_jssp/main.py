@@ -2,12 +2,15 @@ import json
 import pickle
 from pathlib import Path
 from pprint import pp
+from typing import Annotated
 
 import gymnasium as gym
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import typer
 from job_shop_lib import Schedule
+from loguru import logger
 from sb3_contrib import MaskablePPO
 from sklearn.ensemble import AdaBoostRegressor, BaggingRegressor
 from sklearn.linear_model import LinearRegression
@@ -23,6 +26,8 @@ from robust_jssp.robust_model import RobustJssEnv
 from robust_jssp.simulation import process_parallel, robustness_measure, simulate
 
 BASE_PATH = Path(__file__).parent.parent.parent
+
+app = typer.Typer()
 
 
 def run_normal_jssp(instance: str, explore: bool):
@@ -68,6 +73,7 @@ def run_normal_jssp(instance: str, explore: bool):
         with open(BASE_PATH / f"schedule_{instance}.json", "w") as f:
             json.dump(env.unwrapped.dispatcher.schedule.to_dict(), f)
         plt.savefig(BASE_PATH / f"figures/{instance}_schedule.png")
+        plt.close()
 
 
 def run_simulation(
@@ -136,7 +142,7 @@ def run_linear_regression(
     # plt.plot([0, 1], [0, 1], "r--")
     # plt.show()
     mse = mean_squared_error(1.0 / y_test, 1.0 / y_pred)
-    print(f"Mean Squared Error: {mse}")
+    logger.info(f"Mean Squared Error: {mse}")
     # print(np.round(model.named_steps["lr"].coef_, 1))
 
     # Save the model
@@ -185,6 +191,7 @@ def run_robust_jssp(instance: str):
     with open(BASE_PATH / f"robust_schedule_{instance}.json", "w") as f:
         json.dump(env.unwrapped.dispatcher.schedule.to_dict(), f)
     plt.savefig(BASE_PATH / f"figures/{instance}_robust_schedule.png")
+    plt.close()
 
 
 def get_robustness_score(
@@ -211,7 +218,7 @@ def get_robustness_score(
         n_simulations=100_000,
     )
     robustness_score = robustness_measure(makespans, initial_makespan)
-    print(f"Robustness score: {robustness_score}")
+    logger.info(f"{instance} robustness score: {robustness_score}")
     return robustness_score, initial_makespan, np.mean(makespans), np.std(makespans)
 
 
@@ -223,16 +230,26 @@ def make_paths():
     return
 
 
-if __name__ == "__main__":
-    rho_lower = -0.1
-    rho_upper = 0.4
-    alpha = 0.95
-    limit = 750
-    n_simulations = 500
-
+@app.command()
+def main(
+    instances: Annotated[
+        list[str],
+        typer.Option(
+            help=(
+                "The instances that will be used to train the model, a comma "
+                "seperated list of names of the benchmarks."
+            )
+        ),
+    ] = ["ft06", "ft10", "la01", "la10", "la20"],
+    rho_lower: float = -0.1,
+    rho_upper: float = 0.4,
+    alpha: float = 0.95,
+    limit: int = 750,
+    n_simulations: int = 500,
+):
+    logger.add("logs/run.log", level="DEBUG", rotation="1 MB")
+    logger.debug(f"Running {instances}")
     scores = {}
-    instance = "custom"
-    instances = ["ft06", "ft10", "la01", "la10", "la20"]
     for instance in instances:
         make_paths()
         run_normal_jssp(instance, explore=False)
@@ -272,3 +289,60 @@ if __name__ == "__main__":
         scores[f"{instance}_mean_makespan"] = mean_makespan
         scores[f"{instance}_std_makespan"] = standard_deviation
     pp(scores)
+
+    with open(BASE_PATH / "robustness_scores.json", "w") as f:
+        json.dump(scores, f, indent=4)
+
+
+if __name__ == "__main__":
+    typer.run(main)
+
+    # rho_lower = -0.1
+    # rho_upper = 0.4
+    # alpha = 0.95
+    # limit = 100
+    # n_simulations = 50
+    #
+    # scores = {}
+    # instance = "custom"
+    # # instances = ["ft06", "ft10", "la01", "la10", "la20"]
+    # instances = ["ft06", "la01"]
+    # for instance in instances:
+    #     make_paths()
+    #     run_normal_jssp(instance, explore=False)
+    #     normal_score, makespan, mean_makespan, standard_deviation = (
+    #         get_robustness_score(
+    #             instance,
+    #             robust_schedule=False,
+    #             rho_lower=rho_lower,
+    #             rho_upper=rho_upper,
+    #         )
+    #     )
+    #     scores[f"{instance}_normal_score"] = normal_score
+    #     scores[f"{instance}_normal_makespan"] = makespan
+    #     scores[f"{instance}_mean_makespan"] = mean_makespan
+    #     scores[f"{instance}_std_makespan"] = standard_deviation
+    #     run_normal_jssp(instance, explore=True)
+    #     run_simulation(
+    #         instance,
+    #         rho_lower=rho_lower,
+    #         rho_upper=rho_upper,
+    #         alpha=alpha,
+    #         limit=limit,
+    #         n_simulations=n_simulations,
+    #     )
+    # # We have to gather all the simulations before we process the robustness
+    # for instance in instances:
+    #     run_collect_scores(instance, use_all=True)
+    #     run_linear_regression(instance)
+    #     run_robust_jssp(instance)
+    #     robust_score, makespan, mean_makespan, standard_deviation = (
+    #         get_robustness_score(
+    #             instance, robust_schedule=True, rho_lower=rho_lower, rho_upper=rho_upper
+    #         )
+    #     )
+    #     scores[f"{instance}_robust_score"] = robust_score
+    #     scores[f"{instance}_robust_makespan"] = makespan
+    #     scores[f"{instance}_mean_makespan"] = mean_makespan
+    #     scores[f"{instance}_std_makespan"] = standard_deviation
+    # pp(scores)
