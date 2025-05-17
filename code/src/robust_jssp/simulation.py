@@ -1,3 +1,4 @@
+from functools import partial
 import json
 from concurrent.futures import ProcessPoolExecutor
 from copy import deepcopy
@@ -44,11 +45,9 @@ def simulate(
         upper_duration + 1,
         size=(n_simulations, *durations_matrix.shape),
     )
-    job_matrices = (rng.uniform(
-        0,
-        1,
-        size=(n_simulations, *durations_matrix.shape)
-    ) > 0.2).astype(bool)
+    job_matrices = (
+        rng.uniform(0, 1, size=(n_simulations, *durations_matrix.shape)) > 0.2
+    ).astype(bool)
     iterator = range(n_simulations)
     if n_simulations >= 5_000:
         iterator = tqdm(iterator, leave=False, position=1)
@@ -130,15 +129,28 @@ def process_sub_folder(
 def process_parallel(
     instance: str,
     base_path: Path,
+    rho_lower: float,
+    rho_upper: float,
+    alpha: float = 0.95,
+    limit: int = 750,
+    n_simulations: int = 500,
 ):
     schedule_base_path = base_path / f"saved_schedules/{instance}/"
     assert schedule_base_path.exists()
     subfolders = [f for f in schedule_base_path.iterdir() if f.is_dir()]
     with ProcessPoolExecutor() as executor:
         # list(executor.map(process_sub_folder, subfolders, range(len(subfolders))))
+        funct_to_run = partial(
+            process_sub_folder,
+            rho_upper=rho_upper,
+            rho_lower=rho_lower,
+            alpha=alpha,
+            limit=limit,
+            n_simulations=n_simulations,
+        )
         list(
             tqdm(
-                executor.map(process_sub_folder, subfolders, range(len(subfolders))),
+                executor.map(funct_to_run, subfolders, range(len(subfolders))),
                 total=len(subfolders),
                 desc="Processing folders",
                 position=0,
