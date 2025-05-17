@@ -55,12 +55,8 @@ run() {
   echo "🏃 Running robust-jssp simulation..."
   uv run robust-jssp \
     --instances ft06 \
-    --instances ft10 \
-    --instances la01 \
-    --instances la10 \
-    --instances la20 \
-    --limit=1000 \
-    --n-simulations=500 \
+    --limit=10 \
+    --n-simulations=5 \
     --rho-lower=-0.1 \
     --rho-upper=0.4 \
     --alpha=0.95
