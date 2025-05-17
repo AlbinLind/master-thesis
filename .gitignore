@@ -174,3 +174,4 @@ cython_debug/
 *.csv
 *.pkl
 */figures/*
+*/robust_jssp_logs*/*
