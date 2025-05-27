@@ -7,7 +7,6 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 from job_shop_lib import JobShopInstance, Schedule
-from job_shop_lib.visualization.gantt import plot_gantt_chart
 from tqdm import tqdm
 
 from robust_jssp.file_helpers import find_saved_schedules, load_schedule
@@ -48,7 +47,7 @@ def simulate(
         upper_duration,
         size=(n_simulations, *durations_matrix.shape),
     )
-    duration_matrices[:,:,-1:] = 0
+    duration_matrices[:, :, -1:] = 0
     job_matrices = (
         rng.uniform(0, 1, size=(n_simulations, *durations_matrix.shape)) < cut_off
     ).astype(bool)
