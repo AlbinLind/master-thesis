@@ -125,7 +125,8 @@ def run_linear_regression(
     save_path = BASE_PATH / "robustness_scores" / f"{instance}_robustness_scores.csv"
     df = pd.read_csv(save_path)
     X = df.drop(columns=["robustness_score"])
-    y = 1.0 / df["robustness_score"]
+    # y = 1.0 / np.maximum(df["robustness_score"], 1e-6)  # Avoid division by zero
+    y = df["robustness_score"]
     X_train, X_test, y_train, y_test = train_test_split(
         X, y, test_size=0.2, random_state=23890
     )
@@ -133,16 +134,27 @@ def run_linear_regression(
     model = Pipeline(
         steps=[("pf", PolynomialFeatures(degree=4)), ("lr", LinearRegression())]
     )
+
+    mask = y_train <= 10.0
+    mask &= y_train >= 0.0
+
+    logger.info("Ignoring {} samples", len(y_train) - np.sum(mask))
+
+    y_train = y_train[mask]
+    X_train = X_train[mask]
+
     model.fit(X_train, y_train)
     y_pred = model.predict(X_test)
-    # plt.scatter(1.0 / y_test, 1.0 / y_pred)
+    # mask = 1 / y_pred <= 10.0
+    # mask &= 1 / y_pred >= 0.0
+    # plt.scatter(y_test, y_pred)
     # plt.xlabel("True Robustness Score")
     # plt.ylabel("Predicted Robustness Score")
     # plt.title("True vs Predicted Robustness Score")
     # # Add a diagonal line
-    # plt.plot([0, 1], [0, 1], "r--")
+    # plt.plot([0, 2], [0, 2], "r--")
     # plt.show()
-    mse = mean_squared_error(1.0 / y_test, 1.0 / y_pred)
+    mse = mean_squared_error(y_test, y_pred)
     logger.info(f"Mean Squared Error: {mse}")
     # print(np.round(model.named_steps["lr"].coef_, 1))
 
@@ -310,6 +322,7 @@ def main(
 
 if __name__ == "__main__":
     typer.run(main)
+    # print(get_robustness_score("la01", robust_schedule=False, rho_lower=-0.1, rho_upper=2.0, cut_off=0.1))
 
     # rho_lower = -0.1
     # rho_upper = 0.4
