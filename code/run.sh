@@ -59,8 +59,8 @@ run() {
     --instances la02 \
     --instances la10 \
     --instances la20 \
-    --limit=10 \
-    --n-simulations=5 \
+    --limit=1000 \
+    --n-simulations=500 \
     --rho-lower=-0.1 \
     --rho-upper=2 \
     --cut-off=0.1 \
