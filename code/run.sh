@@ -35,10 +35,10 @@ ensure_uv() {
 
 # Check for a zip tool
 check_zip_tool() {
-  if has_cmd zip || has_cmd 7z || has_cmd tar; then
+  if has_cmd zip; then
     echo "✅ A zip tool is available."
   else
-    echo "❌ No zip tool found. Please install one of: zip, 7z, tar."
+    echo "❌ No zip tool found. Please install zip."
     exit 1
   fi
 }
@@ -71,15 +71,7 @@ run() {
 # Package results
 package() {
   echo "📦 Packaging results into results.zip..."
-  if [ "$ZIP_CMD" = "zip" ]; then
-    zip -r results.zip saved_schedules models logs figures robust_schedule* schedule*
-  elif [ "$ZIP_CMD" = "7z" ]; then
-    7z a results.zip saved_schedules models logs figures robust_schedule* schedule*
-  elif [ "$ZIP_CMD" = "tar" ]; then
-    tar -czf results.tar.gz saved_schedules models logs figures robust_schedule* schedule*
-    echo "📦 Created results.tar.gz instead of .zip (tar used)."
-    return
-  fi
+  zip -r results.zip saved_schedules models logs figures robust_schedule* schedule*
   echo "✅ Packaging complete: results.zip"
 }
 
