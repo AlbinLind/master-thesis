@@ -1,11 +1,13 @@
-from functools import partial
 import json
 from concurrent.futures import ProcessPoolExecutor
 from copy import deepcopy
+from functools import partial
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 from job_shop_lib import JobShopInstance, Schedule
+from job_shop_lib.visualization.gantt import plot_gantt_chart
 from tqdm import tqdm
 
 from robust_jssp.file_helpers import find_saved_schedules, load_schedule
@@ -26,6 +28,7 @@ def simulate(
     *,
     rng: np.random.Generator | None = None,
     n_simulations: int = 1_000,
+    cut_off: float = 0.1,
 ) -> tuple[np.ndarray, float]:
     """Simulate the schedule with random durations."""
     if rng is None:
@@ -42,11 +45,12 @@ def simulate(
 
     duration_matrices = rng.uniform(
         lower_duration,
-        upper_duration + 1,
+        upper_duration,
         size=(n_simulations, *durations_matrix.shape),
     )
+    duration_matrices[:,:,-1:] = 0
     job_matrices = (
-        rng.uniform(0, 1, size=(n_simulations, *durations_matrix.shape)) > 0.2
+        rng.uniform(0, 1, size=(n_simulations, *durations_matrix.shape)) < cut_off
     ).astype(bool)
     iterator = range(n_simulations)
     if n_simulations >= 5_000:
@@ -55,13 +59,14 @@ def simulate(
     for i in iterator:
         new_durations_matrix = durations_matrix.copy()
         new_durations_matrix += duration_matrices[i] * job_matrices[i]
-        instance_dict["duration_matrix"] = new_durations_matrix
+        instance_dict["duration_matrix"] = new_durations_matrix.astype(int)
         new_instance = JobShopInstance.from_matrices(**instance_dict)
         new_schedule = Schedule.from_job_sequences(
             instance=new_instance, job_sequences=job_sequences
         )
         makespans.append(new_schedule.makespan())
 
+    plt.show()
     return np.array(makespans), initial_makespan
 
 
@@ -83,6 +88,7 @@ def process_sub_folder(
     alpha: float,
     limit: int,
     n_simulations: int,
+    cut_off: float,
 ):
     """Process the sub-folder and gather robustness scores."""
     assert folder.exists()
@@ -118,6 +124,7 @@ def process_sub_folder(
                 lower_duration,
                 upper_duration,
                 n_simulations=n_simulations,
+                cut_off=cut_off,
             ),
             alpha=alpha,
         )
@@ -134,6 +141,7 @@ def process_parallel(
     alpha: float,
     limit: int,
     n_simulations: int,
+    cut_off: float,
 ):
     schedule_base_path = base_path / f"saved_schedules/{instance}/"
     assert schedule_base_path.exists()
@@ -147,6 +155,7 @@ def process_parallel(
             alpha=alpha,
             limit=limit,
             n_simulations=n_simulations,
+            cut_off=cut_off,
         )
         list(
             tqdm(
@@ -160,14 +169,15 @@ def process_parallel(
 
 
 if __name__ == "__main__":
-    instance = "la01"
+    instance = "ft10"
     # gather_robustness_scores(instance, limit=100000)
     # process_parallel(instance)
-    with open(f"schedule_{instance}.json", "r") as f:
+    with open(f"robust_schedule_{instance}.json", "r") as f:
         schedule_dict = json.load(f)
     schedule = Schedule.from_dict(**schedule_dict)
-    lower_duration = schedule.instance.durations_matrix_array * -0.3
-    upper_duration = schedule.instance.durations_matrix_array * 0.3
+    lower_duration = schedule.instance.durations_matrix_array * -0.1
+    upper_duration = schedule.instance.durations_matrix_array * 2.0
+
     makespans, initial_makespan = simulate(
         schedule,
         lower_duration,

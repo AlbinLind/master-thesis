@@ -79,6 +79,7 @@ def run_simulation(
     instance: str,
     rho_lower: float,
     rho_upper: float,
+    cut_off: float,
     alpha: float = 0.95,
     limit: int = 750,
     n_simulations: int = 500,
@@ -91,6 +92,7 @@ def run_simulation(
         alpha=alpha,
         limit=limit,
         n_simulations=n_simulations,
+        cut_off=cut_off,
     )
 
 
@@ -195,7 +197,11 @@ def run_robust_jssp(instance: str):
 
 
 def get_robustness_score(
-    instance: str, robust_schedule: bool, rho_lower: float, rho_upper: float
+    instance: str,
+    robust_schedule: bool,
+    rho_lower: float,
+    rho_upper: float,
+    cut_off: float = 0.1,
 ) -> tuple[float, float, float, float]:
     """Retrieve the robustness score for the given instance.
 
@@ -216,6 +222,7 @@ def get_robustness_score(
         lower_duration,
         upper_duration,
         n_simulations=100_000,
+        cut_off=cut_off,
     )
     robustness_score = robustness_measure(makespans, initial_makespan)
     logger.info(f"{instance} robustness score: {robustness_score}")
@@ -246,11 +253,17 @@ def main(
     alpha: float = 0.95,
     limit: int = 750,
     n_simulations: int = 500,
+    skip_collection: bool = False,
+    cut_off: float = 0.1,
+    use_all: bool = True,
 ):
     logger.add("logs/run.log", level="DEBUG", rotation="1 MB")
     logger.debug(f"Running {instances}")
     scores = {}
     for instance in instances:
+        if skip_collection:
+            logger.info(f"Skipping collection for {instance}")
+            continue
         make_paths()
         run_normal_jssp(instance, explore=False)
         normal_score, makespan, mean_makespan, standard_deviation = (
@@ -273,10 +286,11 @@ def main(
             alpha=alpha,
             limit=limit,
             n_simulations=n_simulations,
+            cut_off=cut_off,
         )
     # We have to gather all the simulations before we process the robustness
     for instance in instances:
-        run_collect_scores(instance, use_all=True)
+        run_collect_scores(instance, use_all=use_all)
         run_linear_regression(instance)
         run_robust_jssp(instance)
         robust_score, makespan, mean_makespan, standard_deviation = (
