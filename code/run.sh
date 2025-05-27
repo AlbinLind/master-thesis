@@ -54,11 +54,16 @@ build() {
 run() {
   echo "🏃 Running robust-jssp simulation..."
   uv run robust-jssp \
-    --instances ft06 \
+    --instances ft10 \
+    --instances la01 \
+    --instances la02 \
+    --instances la10 \
+    --instances la20 \
     --limit=10 \
     --n-simulations=5 \
     --rho-lower=-0.1 \
-    --rho-upper=0.4 \
+    --rho-upper=2 \
+    --cut-off=0.1 \
     --alpha=0.95
   echo "✅ Simulation complete."
 }
