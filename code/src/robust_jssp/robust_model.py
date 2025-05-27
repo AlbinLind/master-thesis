@@ -420,7 +420,7 @@ class RobustJssEnv(gym.Env):
 
         pred = self.reward_model.predict(surrogate_measures)
         scaled_pred = 1.0 / pred[0]
-        scaled_pred = np.clip(scaled_pred, -1.0, 1.0)
+        scaled_pred = np.clip(scaled_pred, -1.0, 3.0)
         # print(f"Actual {actual_robustness} vs. Predicted {scaled_pred}")
 
         if self.last_pred == 0:
