@@ -434,10 +434,10 @@ class JssEnv(gym.Env):
         avg_ratio = average_ratio(self.dispatcher.schedule)
         avg_fi = get_average_float_index(self.dispatcher.schedule)
 
-        self.dispatcher.schedule.metadata["avg_total_slack"] = avg_total_slack
-        self.dispatcher.schedule.metadata["avg_free_slack"] = avg_free_slack
-        self.dispatcher.schedule.metadata["avg_ratio"] = avg_ratio
-        self.dispatcher.schedule.metadata["avg_fi"] = avg_fi
+        self.dispatcher.schedule.metadata["avg_total_slack"] = min(avg_total_slack, 1e6)
+        self.dispatcher.schedule.metadata["avg_free_slack"] = min(avg_free_slack, 1e6)
+        self.dispatcher.schedule.metadata["avg_ratio"] = min(avg_ratio, 1e6)
+        self.dispatcher.schedule.metadata["avg_fi"] = min(avg_fi, 1e6)
 
     def save_to_json(self):
         self._add_surrogate_measures()
