@@ -369,8 +369,6 @@ class RobustJssEnv(gym.Env):
                 {},
             )
 
-        next_op = self.dispatcher.next_operation(action)
-        self.dispatcher.dispatch(next_op, min_time=self.current_time_step)
         current_time_step_job = self.todo_time_step_job[action]
         machine_needed = self.needed_machine_jobs[action]
         time_needed = self.instance_matrix[action][current_time_step_job][1]
@@ -379,6 +377,10 @@ class RobustJssEnv(gym.Env):
         self.time_until_finish_current_op_jobs[action] = time_needed
         self.state[action][1] = time_needed / self.max_time_op
         to_add_time_step = self.current_time_step + time_needed
+
+        next_op = self.dispatcher.next_operation(action)
+        self.dispatcher.dispatch(next_op,min_time=int(to_add_time_step))
+
         if to_add_time_step not in self.next_time_step:
             index = bisect.bisect_left(self.next_time_step, to_add_time_step)
             self.next_time_step.insert(index, to_add_time_step)
