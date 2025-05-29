@@ -315,7 +315,7 @@ def main(
     for instance in instances:
         run_collect_scores(instance, use_all=use_all)
         run_linear_regression(instance)
-        run_robust_jssp(instance)
+        run_robust_jssp(instance, robust_timesteps=robust_timesteps)
         robust_score, makespan, mean_makespan, standard_deviation = (
             get_robustness_score(
                 instance, robust_schedule=True, rho_lower=rho_lower, rho_upper=rho_upper
