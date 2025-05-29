@@ -5,6 +5,7 @@ from pprint import pp
 from typing import Annotated
 
 import gymnasium as gym
+from job_shop_lib.dispatching import Dispatcher
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -164,7 +165,7 @@ def run_linear_regression(
     return
 
 
-def run_robust_jssp(instance: str):
+def run_robust_jssp(instance: str, robust_timesteps: int = 300_000):
     gym.register("master_thesis/JssEnvRobust-v1", entry_point=RobustJssEnv)
     policy_kwargs = dict(net_arch=[319, 319])
     new_model = MaskablePPO(
@@ -183,7 +184,7 @@ def run_robust_jssp(instance: str):
         clip_range_vf=0.541,
         tensorboard_log=f"logs/robust_jssp_logs_{instance}",
     )
-    new_model.learn(total_timesteps=300_000)
+    new_model.learn(total_timesteps=robust_timesteps)
     new_model.save(BASE_PATH / f"models/{instance}_robust_model")
     new_model = MaskablePPO.load(
         BASE_PATH / f"models/{instance}_robust_model",
@@ -202,6 +203,13 @@ def run_robust_jssp(instance: str):
         )
         obs, reward, done, _, _ = env.step(action)
     env.unwrapped.render("human")
+    dispatcher: Dispatcher = env.unwrapped.dispatcher
+    print(dispatcher.schedule.makespan())
+
+    dispatcher.schedule.metadata["start_times"] = {
+        op.operation.operation_id: op.start_time
+        for op in dispatcher.scheduled_operations()
+    }
     with open(BASE_PATH / f"robust_schedule_{instance}.json", "w") as f:
         json.dump(env.unwrapped.dispatcher.schedule.to_dict(), f)
     plt.savefig(BASE_PATH / f"figures/{instance}_robust_schedule.png")
@@ -268,6 +276,7 @@ def main(
     skip_collection: bool = False,
     cut_off: float = 0.1,
     use_all: bool = True,
+    robust_timesteps: int = 300_000,
 ):
     logger.add("logs/run.log", level="DEBUG", rotation="1 MB")
     logger.debug(f"Running {instances}")
