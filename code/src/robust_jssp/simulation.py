@@ -1,12 +1,16 @@
+from collections import deque
 import json
 from concurrent.futures import ProcessPoolExecutor
 from copy import deepcopy
 from functools import partial
 from pathlib import Path
+from typing import override
 
+from job_shop_lib.dispatching import Dispatcher
+from job_shop_lib.exceptions import ValidationError
 import matplotlib.pyplot as plt
 import numpy as np
-from job_shop_lib import JobShopInstance, Schedule
+from job_shop_lib import JobShopInstance, Operation, Schedule, ScheduledOperation
 from tqdm import tqdm
 
 from robust_jssp.file_helpers import find_saved_schedules, load_schedule
@@ -18,6 +22,74 @@ def get_job_sequences(schedule: Schedule) -> list[list[int]]:
     for machine_schedule in schedule.schedule:
         job_sequences.append([operation.job_id for operation in machine_schedule])
     return job_sequences
+
+
+class CustomDispatcher(Dispatcher):
+    """Custom dispatcher to handle job sequences."""
+
+    def __init__(
+        self,
+        instance: JobShopInstance,
+        ready_operations_filter: None = None,
+        start_times: dict[int, int] | None = None,
+    ):
+        super().__init__(
+            instance=instance, ready_operations_filter=ready_operations_filter
+        )
+        assert start_times is not None
+        self.start_times = start_times
+
+    @override
+    def dispatch(self, operation: Operation, machine_id: int | None = None) -> None:
+        if not self.is_operation_ready(operation):
+            raise ValueError(f"Operation {operation} is not ready to be dispatched.")
+        if machine_id is None:
+            machine_id = operation.machine_id
+
+        start_time = self.start_time(operation, machine_id)
+        start_time = max(
+            start_time, self.start_times[operation.operation_id]
+        )
+        scheduled_operation = ScheduledOperation(
+            operation=operation,
+            start_time=start_time,
+            machine_id=machine_id,
+        )
+        self.schedule.add(scheduled_operation=scheduled_operation)
+        self._update_tracking_attributes(scheduled_operation)
+
+
+class CustomSchedule(Schedule):
+    @staticmethod
+    @override
+    def from_job_sequences(
+        instance: JobShopInstance,
+        job_sequences: list[list[int]],
+        start_times: dict[int, int],
+    ) -> Schedule:
+        dispatcher = CustomDispatcher(instance, start_times=start_times)
+        dispatcher.reset()
+        raw_solution_deques = [deque(job_ids) for job_ids in job_sequences]
+
+        while any(job_seq for job_seq in raw_solution_deques):
+            at_least_one_operation_scheduled = False
+            for machine_id, job_ids in enumerate(raw_solution_deques):
+                if not job_ids:
+                    continue
+                job_id = job_ids[0]
+                operation_index = dispatcher.job_next_operation_index[job_id]
+                operation = instance.jobs[job_id][operation_index]
+                is_ready = dispatcher.is_operation_ready(operation)
+                if is_ready and machine_id in operation.machines:
+                    dispatcher.dispatch(operation, machine_id)
+                    job_ids.popleft()
+                    at_least_one_operation_scheduled = True
+
+            if not at_least_one_operation_scheduled:
+                raise ValidationError(
+                    "Invalid job sequences. No valid operation to schedule."
+                )
+        return dispatcher.schedule
 
 
 def simulate(
@@ -55,13 +127,22 @@ def simulate(
     if n_simulations >= 5_000:
         iterator = tqdm(iterator, leave=False, position=1)
 
+    schedule_class_to_use = Schedule
+    kwargs = {}
+
+    start_times = schedule.metadata.get("start_times")
+    if start_times is not None:
+        start_times = {int(k): int(v) for k, v in start_times.items()}
+        schedule_class_to_use = CustomSchedule
+        kwargs["start_times"] = start_times
+
     for i in iterator:
         new_durations_matrix = durations_matrix.copy()
         new_durations_matrix += duration_matrices[i] * job_matrices[i]
         instance_dict["duration_matrix"] = new_durations_matrix.astype(int)
         new_instance = JobShopInstance.from_matrices(**instance_dict)
-        new_schedule = Schedule.from_job_sequences(
-            instance=new_instance, job_sequences=job_sequences
+        new_schedule = schedule_class_to_use.from_job_sequences(
+            instance=new_instance, job_sequences=job_sequences, **kwargs
         )
         makespans.append(new_schedule.makespan())
 
