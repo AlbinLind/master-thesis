@@ -378,9 +378,6 @@ class RobustJssEnv(gym.Env):
         self.state[action][1] = time_needed / self.max_time_op
         to_add_time_step = self.current_time_step + time_needed
 
-        next_op = self.dispatcher.next_operation(action)
-        self.dispatcher.dispatch(next_op,min_time=int(to_add_time_step))
-
         if to_add_time_step not in self.next_time_step:
             index = bisect.bisect_left(self.next_time_step, to_add_time_step)
             self.next_time_step.insert(index, to_add_time_step)
@@ -404,6 +401,8 @@ class RobustJssEnv(gym.Env):
             reward -= self.increase_time_step()
         self._prioritization_non_final()
         self._check_no_op()
+        next_op = self.dispatcher.next_operation(action)
+        self.dispatcher.dispatch(next_op, min_time=int(self.current_time_step))
 
         surrogate_measures = np.array(
             list(self._get_surrogate_measures().values())
