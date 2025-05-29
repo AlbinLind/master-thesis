@@ -109,7 +109,7 @@ def simulate(
     assert lower_duration.shape == durations_matrix.shape
 
     makespans = []
-    initial_makespan = schedule.makespan()
+    initial_makespan = schedule.metadata["makespan"]
 
     instance_dict = schedule.instance.to_dict()
     job_sequences = get_job_sequences(schedule)

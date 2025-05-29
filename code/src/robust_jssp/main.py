@@ -70,6 +70,7 @@ def run_normal_jssp(instance: str, explore: bool):
             )
             obs, reward, done, _, _ = env.step(action)
         env.unwrapped.render("human")
+        env.unwrapped.dispatcher.schedule.metadata["makespan"] = env.unwrapped.dispatcher.schedule.makespan()
         with open(BASE_PATH / f"schedule_{instance}.json", "w") as f:
             json.dump(env.unwrapped.dispatcher.schedule.to_dict(), f)
         plt.savefig(BASE_PATH / f"figures/{instance}_schedule.png")
@@ -210,6 +211,7 @@ def run_robust_jssp(instance: str, robust_timesteps: int = 300_000):
         op.operation.operation_id: op.start_time
         for op in dispatcher.scheduled_operations()
     }
+    dispatcher.schedule.metadata["makespan"] = dispatcher.schedule.makespan()
     with open(BASE_PATH / f"robust_schedule_{instance}.json", "w") as f:
         json.dump(env.unwrapped.dispatcher.schedule.to_dict(), f)
     plt.savefig(BASE_PATH / f"figures/{instance}_robust_schedule.png")

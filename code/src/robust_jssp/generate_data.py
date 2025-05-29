@@ -446,6 +446,7 @@ class JssEnv(gym.Env):
 
     def save_to_json(self):
         self._add_surrogate_measures()
+        self.dispatcher.schedule.metadata["makespan"] = self.dispatcher.schedule.makespan()
         to_save = self.dispatcher.schedule.to_dict()
         JssEnv.save_path_base.mkdir(parents=True, exist_ok=True)
         save_name = str(uuid.uuid4()) + ".json"
