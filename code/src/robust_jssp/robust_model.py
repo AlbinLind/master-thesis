@@ -363,7 +363,7 @@ class RobustJssEnv(gym.Env):
             self._check_no_op()
             return (
                 self._get_current_state_representation(),
-                0.0,
+                1e-5,
                 self._is_done(),
                 False,
                 {},
