@@ -344,6 +344,8 @@ class RobustJssEnv(gym.Env):
 
             return allocate_job
 
+    # NOTE Taha: The below is where we are, among other things masking out the bad actions, so
+    # if you'd like a more spread out schedule, you can adjust it below.
     def step(self, action: int):
         reward = 0.0
         if action == self.jobs:
@@ -404,6 +406,11 @@ class RobustJssEnv(gym.Env):
         next_op = self.dispatcher.next_operation(action)
         self.dispatcher.dispatch(next_op, min_time=int(self.current_time_step))
 
+        # ------------ REWARD COMPUTATION ------------
+        # Note Taha: This is where we are calculating the "pure" robustness. You can compare this
+        # to the code in robust_jssp/generate_data.py. But basically, there is already a reward here above
+        # that is for machine utalisation (the p_{a,j} - \sum_m empty(s, s') in the paper). I am simply
+        # overriding that reward with pure robustness prediction.
         surrogate_measures = np.array(
             list(self._get_surrogate_measures().values())
         ).reshape(1, -1)
